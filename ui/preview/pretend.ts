@@ -1,14 +1,32 @@
 // A pretend Python, only for looking at the panel in a browser. It lives outside the app and is never shipped.
 // Choose a moment with the small menu in the corner, or press the real buttons: they work.
+// With a real sample (bench/sample.py) the names, lengths, texts, doubtful places and sound are those of your recordings.
+// Moments that need more recordings than you have show the same ones again, with a number.
+
+interface Window { real?: { name: string; seconds: number; marks: number; words: [string, number, number, number | null][]; paragraphs: Transcript["paragraphs"] }[] }
 
 {
+  const real = window.real ?? [];
+  const sampleOf = (f: { id: number }) => real[(f.id - 1) % real.length];
   const name = (n: number) => `ریاضی، جلسهٔ ${n.toLocaleString("fa-IR")}`;
   const lengths = [2820, 3240, 2580, 5400, 3060, 4380];
-  const recording = (i: number, more: Partial<Recording> = {}): Recording => ({ id: i + 1, name: name(i + 1), seconds: lengths[i % 6], engine: "local", state: "waiting", progress: 0, error: null, marks: 0, ...more });
+  const recording = (i: number, more: Partial<Recording> = {}): Recording => {
+    const f: Recording = { id: i + 1, name: name(i + 1), seconds: lengths[i % 6], engine: "local", state: "waiting", progress: 0, error: null, marks: 0, ...more };
+    const mine = real.length ? sampleOf(f) : null;
+    if (mine) Object.assign(f, { name: i < real.length ? mine.name : `${mine.name} ${i + 1}`, seconds: mine.seconds, marks: f.state === "done" ? mine.marks : 0 });
+    return f;
+  };
   const finished: Partial<Recording> = { state: "done", progress: 1, marks: 17 };
   const LONG = "Math_Grade11_Session05_Derivatives-and-Instantaneous-Velocity_Recorded-from-the-back-row_2026-11-14";
   const list = (...firsts: Partial<Recording>[]) => lengths.map((_, i) => recording(i, { ...(i === 4 ? { name: LONG } : {}), ...firsts[i] }));
   const SAID = "خب بچه‌ها، سلام. جلسهٔ پیش رسیدیم به سرعت متوسط، امروز می‌خواهیم ببینیم سرعت در یک لحظه یعنی چی. فرض کنید از خونه تا مدرسه ده کیلومتره و شما بیست دقیقه‌ای می‌رسید. این می‌شه متوسط. ولی وسط راه پشت چراغ قرمز وایسادید، اون‌جا سرعتتون صفر بوده. پس متوسط همه‌چیز رو به ما نمی‌گه. حالا دفترهاتون رو باز کنید، این شکل رو با هم بکشیم.".split(" ");
+  // The last words before the place it has reached.
+  const recentOf = (f: Recording): string => {
+    if (f.engine === "online") return "";
+    if (real.length) return sampleOf(f).words.filter(([, start]) => start < f.progress * f.seconds).slice(-24).map(([text]) => text).join(" ");
+    const at = Math.floor(f.progress * 400);
+    return Array.from({ length: 24 }, (_, i) => SAID[(at + i) % SAID.length]).join(" ");
+  };
 
   const fresh = (): PanelState => ({
     version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
@@ -28,7 +46,7 @@
     "No answer": () => ({ files: list(finished, { state: "unknown", engine: "online" }) }),
     "No model yet": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null } }),
     "No key either": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null }, online: { ...fresh().online, ready: false } }),
-    "Paused, rest online": () => ({ files: list(finished, { progress: 0.42 }, { engine: "online" }, { engine: "online" }), recent: SAID.slice(20, 44).join(" ") }),
+    "Paused, rest online": () => ({ files: list(finished, { progress: 0.42 }, { engine: "online" }, { engine: "online" }), recent: recentOf(recording(1, { progress: 0.42 })) }),
     "One recording": () => ({ files: [recording(0)] }),
     "60 being written": () => ({ files: Array.from({ length: 60 }, (_, i) => recording(i, i < 3 ? finished : i === 3 ? { state: "writing", progress: 0.3 } : {})), running: true }),
     "All done": () => ({ files: list(finished, finished, finished, finished, finished, finished) }),
@@ -53,9 +71,8 @@
       busy.state = "writing";
     }
     busy.progress = Math.min(1, busy.progress + (60 * local.speed!) / busy.seconds / 20);
-    const at = Math.floor(busy.progress * 400);
-    now.recent = busy.engine === "local" ? Array.from({ length: 24 }, (_, i) => SAID[(at + i) % SAID.length]).join(" ") : "";
-    if (busy.progress === 1) Object.assign(busy, finished);
+    now.recent = recentOf(busy);
+    if (busy.progress === 1) Object.assign(busy, finished, real.length ? { marks: sampleOf(busy).marks } : {});
   }, 1000);
 
   function silence(seconds: number): string { // something the player can move through
@@ -72,6 +89,7 @@
 
   function transcript(id: number): Transcript {
     const file = now.files.find((f) => f.id === id)!;
+    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs, sound: `/sound/${(id - 1) % real.length}`, text_exists: true };
     const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
     const paragraphs = Array.from({ length: 17 }, (_, p) => {
       const start = (p * file.seconds) / 17, words = Array.from({ length: 58 }, (_, i) => SAID[(p * 9 + i) % SAID.length]);
@@ -90,7 +108,9 @@
   window.pywebview = { api: {
     state: async () => structuredClone(now),
     set_language: async (language) => { now.language = language; localStorage.setItem("language", language); },
-    choose_files: async () => { now.files = list(); return { added: 6, known: 0, skipped: [{ name: "خراب.mp3", why: "broken" }] }; },
+    choose_files: async () => {
+      if (real.length) { now.files = real.map((_, i) => recording(i)); return { added: real.length, known: 0, skipped: [] }; }
+      now.files = list(); return { added: 6, known: 0, skipped: [{ name: "خراب.mp3", why: "broken" }] }; },
     remove: async (id) => { now.files = now.files.filter((f) => f.id !== id); },
     retry: async (id) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine: "local", error: null }); },
     clear_finished: async () => { now.files = now.files.filter((f) => f.state !== "done"); },

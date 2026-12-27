@@ -13,11 +13,15 @@ from . import __version__, system
 def transcribe(args) -> int:
     from .panel.api import Api
 
-    api = Api(system.data_folder(), args.demo)
+    folder = system.data_folder()
+    if args.demo:
+        folder = folder / "demo-command"  # keep pretend texts away from real ones
+        folder.mkdir(exist_ok=True)
+    api = Api(folder, args.demo)
     store = api._store
     before = store.get("text_folder")
-    if args.out:
-        store.set("text_folder", str(args.out.resolve()))
+    if args.out or args.demo:
+        store.set("text_folder", str((args.out or folder / "texts").resolve()))
     try:
         answer = api.add([str(p.resolve()) for p in args.paths])
         for item in answer["skipped"]:
@@ -52,12 +56,17 @@ def panel(args) -> int:
 
     folder = system.data_folder()
     if args.demo:
-        folder = folder / "demo"  # keep pretend texts away from real ones
-        folder.mkdir(exist_ok=True)
+        from .engines.demo import real
         from .store import Store
+
+        sample = real()
+        folder = folder / ("demo-real" if sample else "demo")  # keep pretend texts away from real ones
+        folder.mkdir(exist_ok=True)
 
         store = Store(folder)
         store.set("text_folder", str(folder / "texts"))
+        if sample and not store.files() and Path(sample["path"]).exists():
+            store.add(Path(sample["path"]), sample["seconds"])
         store.close()
     return open_panel(folder, args.demo)
 
@@ -71,7 +80,8 @@ def check(args) -> int:
         print(f"{name:20} {value}")
     api = Api(system.data_folder())
     print(f"{'threads used':20} {api._tuning.worker_threads()}")
-    if not shenava.installed(system.data_folder() / "models" / "shenava"):
+    print(f"{'local model':20} {api._tuning.local_model}")
+    if not shenava.installed(system.data_folder(), api._tuning):
         print("\nThe model is not here yet. Run: roonevis get-model")
         return 1
     api.measure()
@@ -85,11 +95,24 @@ def check(args) -> int:
 
 
 def get_model(args) -> int:
+    """Without a name: the model the app uses. The others are only for comparing, or for `local_model` in tuning.json."""
+    from . import tuning
     from .engines import shenava
 
-    folder = system.data_folder() / "models" / "shenava"
-    shenava.download(folder, lambda part: print(f"\r{part:.0%}", end="", flush=True))
-    print(f"\nready: {folder}")
+    folder = system.data_folder()
+    used = tuning.load(folder).local_model
+    if args.list:
+        for name, package in shenava.MODELS.items():
+            here = "downloaded" if package.installed(folder / "models" / name) else ""
+            print(f"{'*' if name == used else ' '} {name:20} {package.size / 1e6:4.0f} MB  {here:11} {package.note}")
+        print("\n* is used. To change it, put {\"local_model\": \"...\"} in " + str(folder / "tuning.json"))
+        return 0
+    name = args.name or used
+    if name not in shenava.MODELS:
+        print(f"The app has no model called {name}. See: roonevis get-model --list")
+        return 1
+    shenava.package(name).download(folder / "models" / name, lambda part: print(f"\r{part:.0%}", end="", flush=True))
+    print(f"\nready: {folder / 'models' / name}")
     return 0
 
 
@@ -110,7 +133,7 @@ def main() -> int:
     commands = parser.add_subparsers(required=True)
 
     one = commands.add_parser("panel", help="open the window")
-    one.add_argument("--demo", action="store_true", help="pretend engines: no model, no key, no real text")
+    one.add_argument("--demo", action="store_true", help="pretend engines: no model, no key, a sample text")
     one.set_defaults(run=panel)
 
     one = commands.add_parser("transcribe", help="write recordings from the command line")
@@ -121,7 +144,10 @@ def main() -> int:
     one.set_defaults(run=transcribe)
 
     commands.add_parser("check", help="describe this computer and measure its speed").set_defaults(run=check)
-    commands.add_parser("get-model", help="download the local model").set_defaults(run=get_model)
+    one = commands.add_parser("get-model", help="download the local model")
+    one.add_argument("name", nargs="?", help="another model than the one the app uses")
+    one.add_argument("--list", action="store_true", help="show the models the app can use")
+    one.set_defaults(run=get_model)
     one = commands.add_parser("key", help="save the online key in the system's key store")
     one.add_argument("--forget", action="store_true")
     one.set_defaults(run=key)

@@ -7,6 +7,7 @@ import time
 from tones import ToneEngine, make
 
 from roonevis import audio
+from roonevis.model import Word
 from roonevis.store import Store
 from roonevis.worker import Worker
 
@@ -59,6 +60,22 @@ def test_pause_keeps_finished_pieces(tmp_path):
     assert sum(p["words"] is not None for p in store.pieces(id)) == 3
     # A half-written recording does not change engine.
     assert store.choose_engine("online") == 0
+
+
+def test_a_text_never_mixes_two_models(tmp_path):
+    """Half written, then the app gets another local model. Also with a database from before pieces said who heard them."""
+    words = make(tmp_path / "lesson.wav", 60)
+    store = Store(tmp_path)
+    store.set("text_folder", str(tmp_path / "texts"))
+    id, _ = store.add(tmp_path / "lesson.wav", 60)
+    store.save_plan(id, [(0.0, 15.0), (15.0, 30.0), (30.0, 45.0), (45.0, 60.0)])
+    store.save_piece(id, 0, [Word("دیگری", 0.0, 1.0)], 0.25)
+    store.db.execute("ALTER TABLE pieces DROP COLUMN engine")
+    store.close()
+    worker = Worker(tmp_path, make=lambda *_: ToneEngine())
+    worker.store.set("running", True)
+    worker.run()
+    assert [w.text for w in Store(tmp_path).result(id)[0]] == words
 
 
 def count():

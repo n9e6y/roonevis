@@ -117,7 +117,7 @@ def test_the_download_can_be_stopped_and_leaves_no_half_file(api, tmp_path, monk
             on_progress(n / 500)
             time.sleep(0.01)
 
-    monkeypatch.setattr(panel.shenava, "download", slow)
+    monkeypatch.setattr(panel.shenava.Package, "download", lambda self, *given: slow(*given))
     api.get_model()
     time.sleep(0.1)
     api.stop_model()
@@ -126,7 +126,17 @@ def test_the_download_can_be_stopped_and_leaves_no_half_file(api, tmp_path, monk
         assert time.monotonic() < until
         time.sleep(0.02)
     assert not api.state()["local"]["download_failed"]  # she stopped it. That isn't a failure.
-    assert not list((tmp_path / "models" / "shenava").iterdir())
+    assert not list((tmp_path / "models" / "shenava-transducer").iterdir())
+
+
+def test_the_speed_of_another_model_is_forgotten(api, tmp_path):
+    api._store.set("speed", 12.0)
+    assert Api(tmp_path, demo=True)._store.get("speed") == 12.0
+    (tmp_path / "tuning.json").write_text('{"local_model": "shenava"}')
+    assert Api(tmp_path, demo=True)._store.get("speed") is None
+    (tmp_path / "tuning.json").write_text('{"local_model": "whisper"}')
+    with pytest.raises(ValueError):
+        Api(tmp_path, demo=True)
 
 
 def test_the_last_sentences_stay_while_paused(api, tmp_path):

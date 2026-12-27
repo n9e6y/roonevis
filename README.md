@@ -25,12 +25,12 @@ uv sync
 uv run roonevis panel --demo
 ```
 
-Demo mode opens the real window with pretend engines. It needs no model and no key, and the text it writes is not real.
+Demo mode opens the real window with pretend engines. It needs no model and no key, and every recording gets the same sample text. To see your own recording there, put it in `bench/audio/`, download the model (below) and run `uv run python bench/sample.py`. It stays on your computer.
 
-To transcribe for real, download the speech model once (about 460 MB), then open the app:
+To transcribe for real, download the speech model once (about 136 MB), then open the app:
 
 ```
-uv run roonevis get-model
+uv run roonevis get-model            # --list shows the others it can use
 uv run roonevis panel
 ```
 
@@ -86,4 +86,4 @@ The tests need no model and no internet. They use recordings made of tones whose
 
 ## Licence
 
-The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model is Apache-2.0 and is downloaded separately.
+The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model by Reza2kn is Apache-2.0 and is downloaded separately, in the [converted form](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) by 1saeed.

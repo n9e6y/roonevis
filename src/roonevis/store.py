@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS files (
     text_path TEXT, text_digest TEXT, marks INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pieces (
     file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, number INTEGER NOT NULL,
-    start REAL NOT NULL, end REAL NOT NULL, words TEXT, PRIMARY KEY (file, number));
+    start REAL NOT NULL, end REAL NOT NULL, words TEXT, engine TEXT, PRIMARY KEY (file, number));
 CREATE TABLE IF NOT EXISTS results (
     file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, engine TEXT NOT NULL,
     words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL);
@@ -98,6 +98,9 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         for table in filter(str.strip, SCHEMA.split(";")):
             self.db.execute(table)
+        with self.db.together():  # made before 27 December 2026, when a piece didn't say who heard it
+            if "engine" not in [c["name"] for c in self.db.execute("PRAGMA table_info(pieces)").fetchall()]:
+                self.db.execute("ALTER TABLE pieces ADD COLUMN engine TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -159,17 +162,30 @@ class Store:
     def next_waiting(self) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM files WHERE state='waiting' AND hidden=0 ORDER BY id").fetchone()
 
+    def claim(self, file: sqlite3.Row) -> bool:
+        """Begin with a recording, unless she moved or removed it since the worker looked."""
+        return self.db.execute("UPDATE files SET state='preparing', error=NULL WHERE id=? AND engine=? "
+                               "AND state='waiting' AND hidden=0", (file["id"], file["engine"])).rowcount > 0
+
     def choose_engine(self, engine: str) -> int:
-        """Move waiting recordings. One that is partly written stays where it started."""
-        return self.db.execute(
-            "UPDATE files SET engine=? WHERE state='waiting' AND hidden=0 AND id NOT IN "
-            "(SELECT file FROM pieces WHERE words IS NOT NULL)", (engine,)).rowcount
+        """Move waiting recordings. One that is partly written stays where it started.
+
+        One that was sent before, and whose answer never came, may already be paid for. It never goes online along
+        with the others: it becomes "unknown" again, so that she is asked. Only `settle` sends it a second time.
+        """
+        free = "state='waiting' AND hidden=0 AND id NOT IN (SELECT file FROM pieces WHERE words IS NOT NULL)"
+        with self.db.together():
+            if engine == "online":
+                self.db.execute(f"UPDATE files SET state='unknown' WHERE {free} AND engine<>'online' AND id IN "
+                                "(SELECT file FROM requests GROUP BY file HAVING SUM(state IN ('sent', 'unknown')) AND NOT SUM(state='done'))")
+            return self.db.execute(f"UPDATE files SET engine=? WHERE {free}", (engine,)).rowcount
 
     def recover(self) -> None:
         """After a crash. Only the worker calls this, while it holds the lock."""
         with self.db.together():
             # Upload finished, answer never saved: it may have been charged.
-            self.db.execute("UPDATE files SET state='unknown' WHERE id IN (SELECT file FROM requests WHERE state='sent')")
+            self.db.execute("UPDATE files SET state='unknown' WHERE state<>'done' AND id IN "
+                            "(SELECT file FROM requests WHERE state='sent')")
             self.db.execute("UPDATE requests SET state='unknown' WHERE state='sent'")
             # Upload never finished: not charged.
             self.db.execute("UPDATE requests SET state='refused' WHERE state='sending'")
@@ -189,10 +205,10 @@ class Store:
         return self.db.execute("SELECT * FROM pieces WHERE file=? AND words IS NOT NULL ORDER BY number DESC LIMIT 1",
                                (id,)).fetchone()
 
-    def save_piece(self, id: int, number: int, words: list[Word], progress: float) -> None:
+    def save_piece(self, id: int, number: int, words: list[Word], progress: float, engine: str | None = None) -> None:
         with self.db.together():
-            self.db.execute("UPDATE pieces SET words=? WHERE file=? AND number=?",
-                            (json.dumps(to_rows(words), ensure_ascii=False), id, number))
+            self.db.execute("UPDATE pieces SET words=?, engine=? WHERE file=? AND number=?",
+                            (json.dumps(to_rows(words), ensure_ascii=False), engine, id, number))
             self.db.execute("UPDATE files SET progress=? WHERE id=?", (progress, id))
 
     def forget_pieces(self, id: int) -> None:
@@ -225,6 +241,15 @@ class Store:
 
     def set_request(self, request: int, state: str, reply: str | None = None) -> None:
         self.db.execute("UPDATE requests SET state=?, reply=COALESCE(?, reply) WHERE id=?", (state, reply, request))
+
+    def was_sent(self, request: int) -> bool:
+        return self.db.execute("SELECT state FROM requests WHERE id=?", (request,)).fetchone()["state"] == "sent"
+
+    def lose_answer(self, id: int, request: int) -> None:
+        """Both at once: a crash in between would leave a recording that looks as if it was never sent."""
+        with self.db.together():
+            self.db.execute("UPDATE requests SET state='unknown' WHERE id=?", (request,))
+            self.db.execute("UPDATE files SET state='unknown' WHERE id=?", (id,))
 
     def saved_reply(self, id: int) -> str | None:
         """An answer we already paid for."""

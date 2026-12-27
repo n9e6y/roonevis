@@ -51,9 +51,9 @@ def make(choice: str, folder: Path, tuning: Tuning, demo: bool = False):
 
         return DemoLocal() if choice == "local" else DemoOnline()
     if choice == "local":
-        from .shenava import Shenava
+        from . import shenava
 
-        return Shenava(folder / "models" / "shenava", tuning.worker_threads())
+        return shenava.Shenava(shenava.place(folder, tuning), tuning.worker_threads(), tuning.local_model)
     from .scribe import Scribe
 
     return Scribe()

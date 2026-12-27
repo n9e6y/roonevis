@@ -179,7 +179,7 @@ $("go").addEventListener("click", async () => {
 window.addEventListener("pywebviewready", async () => {
   setup = await pywebview.api.setup();
   $("recording").append(...setup.recordings.map((r) => el("option", { value: r }, r)));
-  $("models").append(...setup.models.map((m) => el("label", { className: m.installed ? "" : "off", title: m.note },
+  $("models").append(...setup.models.map((m) => el("label", { className: m.installed ? "" : "off", title: m.installed ? m.note : m.get },
     // The version without the graphics chip writes the same text, only slower, so it is not ticked.
     el("input", { type: "checkbox", value: m.name, disabled: !m.installed, checked: m.installed && m.name !== "nava-cpu", onchange: () => refresh(true) }),
     m.installed ? m.title : `${m.title} (not downloaded)`)));

@@ -88,8 +88,9 @@ class Worker:
             self.store.close()
 
     def one(self, file) -> None:
+        if not self.store.claim(file):
+            return
         try:
-            self.store.update(file["id"], state="preparing", error=None)
             try:
                 (self.online if file["engine"] == "online" else self.local)(file)
             except OSError as error:
@@ -145,6 +146,12 @@ class Worker:
             # The recording changed since we made the plan. Old pieces would be wrong.
             self.store.forget_pieces(id)
             pieces = []
+        if any(p["words"] is not None and p["engine"] != engine.id for p in pieces):
+            # Begun with another model. A text never mixes two of them, and hearing it again costs nothing.
+            log.info("recording %d starts again, with another model", id)
+            self.store.forget_pieces(id)
+            self.store.update(id, progress=0)
+            pieces = []
         if not pieces:
             self.store.save_plan(id, cutting.plan(levels, duration, self.tuning))
             pieces = self.store.pieces(id)
@@ -159,7 +166,7 @@ class Worker:
             start = max(0.0, piece["start"] - self.tuning.context)
             end = min(duration, piece["end"] + self.tuning.context)
             words = engine.hear(audio.read(pcm, start, end), start)
-            self.store.save_piece(id, piece["number"], words, piece["end"] / duration)
+            self.store.save_piece(id, piece["number"], words, piece["end"] / duration, engine.id)
             heard += piece["end"] - piece["start"]
         if heard > 120:
             self.learn_speed(heard / (time.monotonic() - began))
@@ -212,8 +219,7 @@ class Worker:
             except EngineError as error:
                 log.warning("online: %s", error)
                 if error.charged:
-                    self.store.set_request(request, "unknown")
-                    self.store.update(id, state="unknown")
+                    self.store.lose_answer(id, request)
                     raise Unknown from error
                 self.store.set_request(request, "refused")
                 if error.kind == "rejected":
@@ -221,6 +227,12 @@ class Worker:
                 if error.kind != "busy" or wait is None:
                     raise Hold(error.kind) from error
                 self.rest(wait)
+            except Exception as error:
+                if not self.store.was_sent(request):
+                    raise
+                log.exception("online: our own mistake after the upload")  # it may be paid for all the same
+                self.store.lose_answer(id, request)
+                raise Unknown from error
         raise AssertionError("unreachable")
 
     # Both

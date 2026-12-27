@@ -88,7 +88,7 @@ const fa = {
     recordings: "فایل‌ها",
     guide: "راهنما",
     settings: "تنظیمات",
-    demo: "نمایشی، متن‌ها واقعی نیستند",
+    demo: "نمایشی، متن‌ها نمونه‌اند",
     failedAction: "این کار انجام نشد. دوباره امتحان کنید.",
     // Adding
     looking: "در حال نگاه کردن به فایل‌ها…",
@@ -265,7 +265,7 @@ const en = {
     recordings: "Recordings",
     guide: "Guide",
     settings: "Settings",
-    demo: "Demo, these texts are not real",
+    demo: "Demo, the texts are samples",
     failedAction: "That didn't work. Please try again.",
     looking: "Looking at the files…",
     wasAdded: (n) => `${count(n)} added.`,

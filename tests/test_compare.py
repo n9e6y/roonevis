@@ -57,7 +57,7 @@ def make():
         if name == "nava": time.sleep(0.5)
         return name if sound else ""
     return hear
-local_models.MODELS[name] = local_models.Model(name, "", make, ())
+local_models.MODELS[name] = local_models.Model(name, "", make, Path(), None)
 local_models.run(name, source, (30.0, [(0.0, 10.0), (10.0, 20.0), (20.0, 30.0)], [1, 0, 1]), lambda n: print(json.dumps(n), flush=True))
 """
 

@@ -124,7 +124,8 @@ class Compare:
     def setup(self) -> dict:
         return {"recordings": sorted(p.name for p in self._folder.iterdir() if p.suffix.lower() in SOUNDS)
                 if self._folder.exists() else [],
-                "models": [{"name": name, "title": m.title, "note": m.note, "installed": m.installed()}
+                "models": [{"name": name, "title": m.title, "note": m.note, "installed": m.installed(),
+                            "get": f"To download it ({m.package.size / 1e6:.0f} MB): uv run python bench/local_models.py --get {name}"}
                            for name, m in local_models.MODELS.items()]}
 
     def state(self) -> dict:

@@ -55,6 +55,10 @@ class Api:
         self._folder, self._demo = folder, demo
         self._window = None  # set by the app
         self._tuning = tuning.load(folder)
+        self._package = shenava.package(self._tuning.local_model)
+        if self._store.get("speed_of") != self._tuning.local_model:  # the speed we know is another model's
+            self._store.set("speed", None)
+            self._store.set("speed_of", self._tuning.local_model)
         self._download: float | None = None
         self._download_failed = False
         self._download_unwanted = False
@@ -67,7 +71,7 @@ class Api:
         self._runner.watch()
         store = self._store
         files = [self._describe(f) for f in store.files()]
-        ready = self._demo or shenava.installed(self._folder / "models" / "shenava")
+        ready = self._demo or shenava.installed(self._folder, self._tuning)
         speed = store.get("speed")
         if ready and speed is None and not self._measuring and not store.get("running", False):
             self.measure()
@@ -264,7 +268,7 @@ class Api:
         if self._download is not None:
             return
         self._download, self._download_failed, self._download_unwanted = 0.0, False, False
-        folder = self._folder / "models" / "shenava"
+        folder = shenava.place(self._folder, self._tuning)
 
         def progress(part: float) -> None:
             if self._download_unwanted:
@@ -273,7 +277,7 @@ class Api:
 
         def work() -> None:
             try:
-                shenava.download(folder, progress)
+                self._package.download(folder, progress)
             except DownloadStopped:
                 for half in folder.glob("*.part"):
                     half.unlink(missing_ok=True)
