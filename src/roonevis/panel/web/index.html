@@ -10,23 +10,34 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="name">رونویس</div>
-  <div class="demo" id="demo" hidden>حالت نمایشی: متن‌ها واقعی نیستند</div>
-  <button class="link" id="go" type="button"></button>
+<header class="top side">
+  <div class="name" id="name">رونویس</div>
+  <nav class="places" id="places"></nav>
+  <div class="demo" id="demo" hidden></div>
+  <div class="tongue" role="group" aria-label="زبان / Language">
+    <button type="button" data-lang="fa" lang="fa">فارسی</button>
+    <button type="button" data-lang="en" lang="en">English</button>
+  </div>
 </header>
-<div class="notice" id="notice" role="status" hidden></div>
+<div class="strip side" id="notice" role="status" hidden></div>
 <main id="main"></main>
-<dialog id="ask">
-  <h2 id="ask-title"></h2>
-  <p id="ask-text"></p>
-  <div class="row">
-    <button class="button main" id="ask-yes" type="button"></button>
-    <button class="button" id="ask-no" type="button">نه، برگرد</button>
+<dialog id="ask" aria-labelledby="ask-title">
+  <div class="question">
+    <h2 id="ask-title"></h2>
+    <p id="ask-facts"></p>
+    <p id="ask-text"></p>
+  </div>
+  <div class="answers">
+    <button class="main" id="ask-yes" type="button"></button>
+    <button id="ask-no" type="button"></button>
   </div>
 </dialog>
 <audio id="sound" preload="metadata"></audio>
+<!-- Made from ui/src/*.ts by `npm run build` in ui/. Don't edit these by hand. -->
 <script src="words.js"></script>
+<script src="draw.js"></script>
+<script src="flow.js"></script>
+<script src="guide.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

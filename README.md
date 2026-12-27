@@ -79,10 +79,11 @@ The tests need no model and no internet. They use recordings made of tones whose
 |---|---|
 | `src/roonevis/` | The app: audio, cutting, joining, storage and the background worker |
 | `src/roonevis/engines/` | The local and online engines, and the pretend ones |
-| `src/roonevis/panel/` | The window, in plain HTML, CSS and JavaScript |
+| `src/roonevis/panel/` | The window: HTML, CSS and compiled scripts |
+| `ui/` | The window's TypeScript source. `npm install && npm run dev` there shows it in a browser with pretend data |
 | `tests/` | The tests |
 | `bench/` | A simulation that tries to break the joining rule, and a window that shows several local models side by side (`uv run python bench/compare.py`) |
 
 ## Licence
 
-The code is under the MIT licence, see [LICENSE](LICENSE). The Vazirmatn font is included under the SIL Open Font License. The Shenava model is Apache-2.0 and is downloaded separately.
+The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model is Apache-2.0 and is downloaded separately.

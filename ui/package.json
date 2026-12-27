@@ -1,0 +1,13 @@
+{
+  "name": "roonevis-ui",
+  "private": true,
+  "description": "The panel in TypeScript. Only for development: the app ships the compiled files in src/roonevis/panel/web.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node serve.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

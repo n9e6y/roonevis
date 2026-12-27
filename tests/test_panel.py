@@ -58,6 +58,22 @@ def test_a_dead_worker_is_replaced_and_then_given_up(api, tmp_path):
     assert state["hold"]["kind"] == "crash" and not state["running"]
 
 
+def test_the_language_is_remembered_and_persian_comes_first(api, tmp_path):
+    assert api.state()["language"] == "fa"
+    api.set_language("en")
+    assert Api(tmp_path, demo=True).state()["language"] == "en"
+    with pytest.raises(ValueError):
+        api.set_language("de")
+
+
+def test_the_folder_opens_only_when_it_exists(api, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr("roonevis.system.open_file", opened.append)
+    assert not api.open_folder() and not opened
+    (tmp_path / "texts").mkdir()
+    assert api.open_folder() and opened == [tmp_path / "texts"]
+
+
 def test_wrong_input_is_refused(api):
     with pytest.raises(ValueError):
         api.start("somewhere")
@@ -75,3 +91,49 @@ def test_state_is_quick_with_many_recordings(api, tmp_path):
     began = time.monotonic()
     api.state()
     assert time.monotonic() - began < 0.05
+
+
+def test_a_failed_recording_gets_another_chance_but_never_online_by_itself(api, tmp_path):
+    make(tmp_path / "a.wav", 40)
+    api.add([str(tmp_path / "a.wav")])
+    id = api.state()["files"][0]["id"]
+    api._store.update(id, state="failed", error="rejected", engine="online")
+    api.retry(id)
+    file = api.state()["files"][0]
+    assert (file["state"], file["engine"], file["error"]) == ("waiting", "local", None)
+    assert not api.state()["running"]  # she still chooses where, and starts it
+    api._store.update(id, state="done")
+    api.retry(id)
+    assert api.state()["files"][0]["state"] == "done"
+
+
+def test_the_download_can_be_stopped_and_leaves_no_half_file(api, tmp_path, monkeypatch):
+    from roonevis.panel import api as panel
+
+    def slow(folder, on_progress):
+        folder.mkdir(parents=True)
+        (folder / "model.onnx.part").write_bytes(b"x")
+        for n in range(500):
+            on_progress(n / 500)
+            time.sleep(0.01)
+
+    monkeypatch.setattr(panel.shenava, "download", slow)
+    api.get_model()
+    time.sleep(0.1)
+    api.stop_model()
+    until = time.monotonic() + 3
+    while api.state()["local"]["download"] is not None:
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    assert not api.state()["local"]["download_failed"]  # she stopped it. That isn't a failure.
+    assert not list((tmp_path / "models" / "shenava").iterdir())
+
+
+def test_the_last_sentences_stay_while_paused(api, tmp_path):
+    make(tmp_path / "a.wav", 40)
+    api.add([str(tmp_path / "a.wav")])
+    id = api.state()["files"][0]["id"]
+    assert api.state()["recent"] == ""
+    api._store.save_plan(id, [(0, 20), (20, 40)])
+    api._store.save_piece(id, 0, [Word("سلام", 1, 2), Word("بچه‌ها", 2, 3)], 0.5)
+    assert api.state()["files"][0]["state"] == "waiting" and api.state()["recent"] == "سلام بچه‌ها"

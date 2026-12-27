@@ -44,6 +44,10 @@ def pick_out(words: list[Word], marks: list[Mark]) -> list[dict]:
     return runs
 
 
+class DownloadStopped(Exception):
+    """She pressed stop."""
+
+
 class Api:
     def __init__(self, folder: Path, demo: bool = False):
         self._store = Store(folder)
@@ -53,6 +57,7 @@ class Api:
         self._tuning = tuning.load(folder)
         self._download: float | None = None
         self._download_failed = False
+        self._download_unwanted = False
         self._measuring = False
         self._key: bool | None = None
 
@@ -67,14 +72,14 @@ class Api:
         if ready and speed is None and not self._measuring and not store.get("running", False):
             self.measure()
         return {
-            "version": __version__, "demo": self._demo, "files": files,
+            "version": __version__, "demo": self._demo, "language": store.get("language", "fa"), "files": files,
             "running": store.get("running", False), "stopping": self._runner.alive() and not store.get("running"),
             "hold": store.get("hold"), "recent": self._recent(files), "battery": system.on_battery(),
             "local": {"ready": ready, "speed": speed, "measuring": self._measuring, "download": self._download,
                       "download_failed": self._download_failed},
             "online": {"ready": self._demo or self._has_key(), "speed": store.get("online_speed", ONLINE_SPEED),
                        "price": 0.20, "cap": store.get("cap", 10.0), "spent": store.spent()},
-            "folder": str(self._text_folder()),
+            "folder": str(self._text_folder()), "home": str(self._folder),
         }
 
     def _describe(self, file) -> dict:
@@ -83,8 +88,9 @@ class Api:
                 "marks": file["marks"]}
 
     def _recent(self, files: list[dict]) -> str:
-        """The last words written, so she can see that it really works."""
-        busy = next((f for f in files if f["state"] == "writing" and f["engine"] == "local"), None)
+        """The last words written, so she can see that it really works. Also while it is paused."""
+        busy = next((f for f in files if f["state"] in ("writing", "preparing", "waiting") and f["engine"] == "local"
+                     and f["progress"] > 0), None)
         if not busy:
             return ""
         last = self._store.last_heard(busy["id"])
@@ -131,6 +137,11 @@ class Api:
 
     def remove(self, id: int) -> None:
         self._store.remove(id)
+
+    def retry(self, id: int) -> None:
+        """Put a failed recording back in line. On this computer: trying again is never a choice for online."""
+        if self._store.file(id)["state"] == "failed":
+            self._store.update(id, state="waiting", engine="local", error=None)
 
     def clear_finished(self) -> None:
         self._store.hide_finished()
@@ -207,7 +218,21 @@ class Api:
         action(path)
         return True
 
+    def open_folder(self) -> bool:
+        """False if it isn't there yet. It is made with the first text."""
+        folder = self._text_folder()
+        if not folder.is_dir():
+            return False
+        system.open_file(folder)
+        return True
+
     # Settings
+
+    def set_language(self, language: str) -> None:
+        """The language of the menus. Transcripts are Persian and stay as they are."""
+        if language not in ("fa", "en"):
+            raise ValueError(language)
+        self._store.set("language", language)
 
     def choose_folder(self) -> None:
         import webview
@@ -238,11 +263,20 @@ class Api:
     def get_model(self) -> None:
         if self._download is not None:
             return
-        self._download, self._download_failed = 0.0, False
+        self._download, self._download_failed, self._download_unwanted = 0.0, False, False
+        folder = self._folder / "models" / "shenava"
+
+        def progress(part: float) -> None:
+            if self._download_unwanted:
+                raise DownloadStopped
+            self._download = part
 
         def work() -> None:
             try:
-                shenava.download(self._folder / "models" / "shenava", lambda part: setattr(self, "_download", part))
+                shenava.download(folder, progress)
+            except DownloadStopped:
+                for half in folder.glob("*.part"):
+                    half.unlink(missing_ok=True)
             except OSError as error:
                 log.warning("model download failed: %s", error)
                 self._download_failed = True
@@ -250,6 +284,9 @@ class Api:
                 self._download = None
 
         threading.Thread(target=work, daemon=True).start()
+
+    def stop_model(self) -> None:
+        self._download_unwanted = True
 
     def measure(self) -> None:
         """Time one minute of noise. This kind of model takes equally long for any sound."""

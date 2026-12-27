@@ -1,439 +1,490 @@
-// The panel holds no truth. Once a second it asks Python for the state and draws it.
 "use strict";
-
-const $ = (id) => document.getElementById(id);
+// The panel holds no truth. Once a second it asks Python for the state and draws it.
+const CROWD = 7; // more recordings than this don't fit in the window: then the list scrolls
 const api = () => window.pywebview.api;
-
 let state = null;
-let view = "list"; // "list", "read" or "settings"
+let view = "list";
 let choice = "local"; // always starts here: sending sound out must be her decision
+let capTyped = null; // the limit she typed but didn't save yet
+let lastPlace = ""; // the lines of the last choice, so they can move to the new one
 let reading = null;
 let drawn = ""; // what is on screen now, so that we redraw only when something changed
-
-// Build an element. Text always goes in as text, never as HTML.
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [name, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
-    else if (name === "class") node.className = value;
-    else if (name in node && name !== "list") node[name] = value;
-    else node.setAttribute(name, value);
-  }
-  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
-
-const button = (text, onclick, kind = "", more = {}) =>
-  el("button", { type: "button", class: "button " + kind, onclick, "data-key": text, ...more }, text);
-const link = (text, onclick, kind = "") =>
-  el("button", { type: "button", class: "link " + kind, onclick, "data-key": text }, text);
-
-function icon(path, colour, fill) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [k, v] of Object.entries({ width: 22, height: 22, viewBox: "0 0 22 22", "aria-hidden": "true",
-    fill: fill ? colour : "none", stroke: fill ? "none" : colour, "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" })) svg.setAttribute(k, v);
-  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  p.setAttribute("d", path);
-  svg.append(p);
-  return svg;
-}
-const TICK = "M4 12l5 5L18 5", PLAY = "M6 3l13 8-13 8z", PAUSE = "M5 3h4v16H5zM13 3h4v16h-4z";
-
 // Do something, then show the new state at once instead of waiting for the next second.
 async function act(work) {
-  try {
-    await work();
-  } catch (error) {
-    console.error(error);
-    notice("این کار انجام نشد. دوباره امتحان کنید.");
-  }
-  await refresh(true);
+    try {
+        await work();
+    }
+    catch (error) {
+        console.error(error);
+        notice(say().failedAction);
+    }
+    await refresh(true);
 }
-
 let noticeTimer;
 function notice(text) {
-  $("notice").textContent = text;
-  $("notice").hidden = !text;
-  clearTimeout(noticeTimer);
-  if (text) noticeTimer = setTimeout(() => notice(""), 12000);
+    $("notice").textContent = text;
+    $("notice").hidden = !text;
+    clearTimeout(noticeTimer);
+    if (text)
+        noticeTimer = window.setTimeout(() => notice(""), 12000);
 }
-
-function ask(title, text, yes) {
-  $("ask-title").textContent = title;
-  $("ask-text").textContent = text;
-  $("ask-yes").textContent = yes;
-  const box = $("ask");
-  return new Promise((resolve) => {
-    $("ask-yes").onclick = () => box.close("yes");
-    $("ask-no").onclick = () => box.close("");
-    box.onclose = () => { const answer = box.returnValue === "yes"; box.returnValue = ""; resolve(answer); };
-    box.showModal();
-    $("ask-no").focus();
-  });
+function ask(title, facts, text, yes, no) {
+    $("ask-title").textContent = title;
+    $("ask-facts").replaceChildren(...facts.map((fact) => el("span", {}, fact)));
+    $("ask-text").textContent = text;
+    $("ask-yes").textContent = yes;
+    $("ask-no").textContent = no;
+    const box = $("ask");
+    return new Promise((resolve) => {
+        $("ask-yes").onclick = () => box.close("yes");
+        $("ask-no").onclick = () => box.close("");
+        box.onclose = () => { const answer = box.returnValue === "yes"; box.returnValue = ""; resolve(answer); };
+        box.showModal();
+        $("ask-no").focus();
+    });
 }
-
 // Adding recordings. Python calls these two when files are dropped.
-window.adding = () => notice("در حال نگاه کردن به فایل‌ها…");
+window.adding = () => notice(say().looking);
 window.added = (answer) => {
-  if (!answer) return notice("");
-  const parts = [];
-  if (answer.added) parts.push(`${count(answer.added)} اضافه شد.`);
-  if (answer.known) parts.push(`${count(answer.known)} از قبل در فهرست بود.`);
-  for (const s of answer.skipped.slice(0, 3)) parts.push(`\u2068${s.name}\u2069: ${FAILED[s.why]}.`);
-  if (answer.skipped.length > 3) parts.push(`${count(answer.skipped.length - 3)} دیگر هم خوانده نشد.`);
-  if (!parts.length) parts.push("فایل صوتی پیدا نشد.");
-  notice(parts.join(" "));
-  view = "list";
-  refresh(true);
+    if (!answer)
+        return notice("");
+    const w = say(), parts = [];
+    if (answer.added)
+        parts.push(w.wasAdded(answer.added));
+    if (answer.known)
+        parts.push(w.wasKnown(answer.known));
+    for (const s of answer.skipped.slice(0, 3))
+        parts.push(`\u2068${s.name}\u2069: ${w.failed[s.why]}`);
+    if (answer.skipped.length > 3)
+        parts.push(w.moreSkipped(answer.skipped.length - 3));
+    notice(parts.join(" ") || w.nothingFound);
+    go("list");
+    refresh(true);
 };
 const chooseFiles = () => act(async () => window.added(await api().choose_files()));
-
+const openFolder = () => act(async () => { if (!(await api().open_folder()))
+    notice(say().noFolderYet); });
 // Estimates
 const started = (f) => f.state === "waiting" && f.progress > 0;
 function timeFor(f, engine) {
-  const speed = state[engine].speed;
-  return speed ? (f.seconds * (1 - f.progress)) / speed : null;
+    const speed = state[engine].speed;
+    return speed ? (f.seconds * (1 - f.progress)) / speed : null;
 }
 function total(files, engine) {
-  let sum = 0;
-  for (const f of files) {
-    const t = timeFor(f, started(f) || f.state !== "waiting" ? f.engine : engine);
-    if (t === null) return null;
-    sum += t;
-  }
-  return sum;
+    let sum = 0;
+    for (const f of files) {
+        const t = timeFor(f, started(f) || f.state !== "waiting" ? f.engine : engine);
+        if (t === null)
+            return null;
+        sum += t;
+    }
+    return sum;
 }
 const cost = (files) => files.reduce((sum, f) => sum + (f.seconds / 3600) * state.online.price, 0);
-
-// List screens
-function row(f, index) {
-  const busy = f.state === "writing" || f.state === "preparing";
-  let status, kind = "";
-  if (f.state === "done") {
-    status = link("خواندن متن", () => read(f.id), "strong");
-    status.setAttribute("aria-label", `خواندن متن ${f.name}`);
-    status.dataset.key = "read" + f.id;
-  } else if (f.state === "preparing") status = "آماده شدن", kind = "now";
-  else if (f.state === "writing") status = f.engine === "online" ? "منتظر جواب" : `${whole.format(Math.floor(f.progress * 100))}٪ نوشته شد`, kind = "now";
-  else if (f.state === "failed") {
-    const away = link("برداشتن", () => act(() => api().remove(f.id)), "quiet");
-    away.setAttribute("aria-label", `برداشتن ${f.name}`);
-    status = [FAILED[f.error] || FAILED.internal, el("br"), away];
-    kind = "bad";
-  }
-  else if (f.state === "unknown") status = "نامشخص", kind = "bad";
-  else if (state.running) status = "در نوبت", kind = "soft";
-  else if (started(f)) status = `${whole.format(Math.floor(f.progress * 100))}٪، ادامه دارد`, kind = "soft";
-  else {
-    status = link("برداشتن", () => act(() => api().remove(f.id)), "quiet");
-    status.setAttribute("aria-label", `برداشتن ${f.name}`);
-    status.dataset.key = "remove" + f.id;
-  }
-  return el("li", { class: busy ? "busy" : "" },
-    el("div", { class: "number" }, f.state === "done" ? el("span", { "aria-label": "نوشته شد" }, icon(TICK, "#1F3E9E")) : whole.format(index + 1)),
-    el("div", { class: "title", title: f.name }, el("bdi", {}, f.name)),
-    el("div", { class: "long" }, lasting(f.seconds)),
-    el("div", { class: "status " + kind }, status),
-    f.progress > 0 && f.state !== "done" && f.state !== "failed" && el("div", { class: "line" }, el("i", { style: `width:${f.progress * 100}%` })));
+const lengthOf = (files) => files.reduce((sum, f) => sum + f.seconds, 0);
+function row(f, look, drawn) {
+    const w = say();
+    return el("li", {}, el("div", { class: "who" }, el("div", {}, fileName(f.name), el("span", { class: `state ${look.kind ?? ""}` }, look.kind && icon(STATUS[look.kind]), look.words)), look.read && link(w.read, () => read(f.id), "read", { "aria-label": `${w.read}: ${f.name}`, "data-key": `read${f.id}` }), look.remove && el("button", { type: "button", class: "remove", title: w.remove, "aria-label": `${w.remove}: ${f.name}`, "data-key": `remove${f.id}`,
+        onclick: () => act(() => api().remove(f.id)) }, icon(CROSS))), look.retry && el("div", { class: "why" }, el("span", {}, look.retry), button(w.retry, () => act(() => api().retry(f.id)), "outlined", { "aria-label": `${w.retry}: ${f.name}`, "data-key": `retry${f.id}` })), drawn, look.bar ? el("i", { class: "line", style: `width:${look.bar * 100}%` }) : null);
 }
-
-function book(title, under) {
-  return el("section", { class: "book" },
-    el("div", { class: "head" }, el("h1", {}, title), el("p", { class: "soft" }, under)),
-    el("ol", { "data-scroll": "list" }, state.files.map(row)));
+function lookOf(f) {
+    const w = say();
+    switch (f.state) {
+        case "done": return { kind: "done", words: w.isDone, read: true };
+        case "preparing": return { kind: "now", words: w.preparing, bar: f.progress };
+        case "writing": return { kind: "now", words: f.engine === "online" ? w.awaiting : w.soFarOf(f.progress, f.seconds), bar: f.engine === "online" ? 0 : f.progress };
+        case "failed": return { kind: "bad", words: w.notWritten, retry: w.failed[f.error] ?? w.failed.internal, remove: true };
+        case "unknown": return { kind: "bad", words: w.noReply };
+        case "waiting": return started(f) ? { kind: "stop", words: w.soFarOf(f.progress, f.seconds), bar: f.progress } : { kind: "wait", words: w.queued(f.seconds), remove: !state.running };
+    }
 }
-
+const wordsOf = (f, middle, high, to, showDoubts) => {
+    const rows = 1.5 + Math.min(1.5, f.seconds / 3600) * (0.7 + 0.3 * rnd(f.id, 1));
+    const { plain, doubtful } = writing(f.id, middle, rows, high * 0.15, 0, to, showDoubts ? Math.min(0.3, (f.marks * 60) / Math.max(60, f.seconds) / 4) : 0);
+    return [["doubt-back", doubtful], ["word", doubtful + plain]];
+};
+const waitingOf = (f, middle, high) => [["wait", waves(f.id, middle, high * 0.38, Math.max(4, Math.min(26, Math.round(f.seconds / 204))), 0, 0.34)]];
+// In a long list every row carries its own small drawing, because the rows scroll.
+function stage(files, look, special, wordsTo, panel, whole) {
+    const crowd = files.length > CROWD, high = crowd ? 160 : Math.min(260, 1000 / files.length);
+    const lines = (f, middle) => special(f, middle, high, crowd)
+        ?? (f.state === "done" ? wordsOf(f, middle, high, wordsTo, wordsTo > 0.5) : f.state === "waiting" && whole === undefined ? waitingOf(f, middle, high) : []);
+    const middle = (i) => ((i + 0.5) / files.length) * 1000;
+    return el("div", { class: `stage ${crowd ? "crowd" : ""}` }, el("ul", { class: "list", "aria-label": say().list, "data-scroll": "list", tabIndex: crowd ? 0 : -1 }, files.map((f) => row(f, look(f), crowd && whole === undefined ? drawing("0 0 1000 160", lines(f, 80)) : undefined))), !crowd && drawing("0 0 1000 1000", files.flatMap((f, i) => lines(f, middle(i)))), whole !== undefined && moving(whole), panel);
+}
+// The lines run over to the place she chooses. Only then: a changed list appears at once.
+function moving(d) {
+    const picture = drawing("0 0 1000 1000", [["wave", d]]), line = picture.querySelector("path");
+    const before = lastPlace;
+    lastPlace = d;
+    if (line && before !== d && before.length && before.split("Q").length === d.split("Q").length) {
+        line.setAttribute("d", before);
+        requestAnimationFrame(() => requestAnimationFrame(() => { line.classList.add("moves"); line.setAttribute("d", d); }));
+    }
+    return picture;
+}
+const bar = (left, main) => el("div", { class: "bar" }, el("div", { class: "side" }, left), main);
+const summary = (files, tag) => el(tag, { class: "sum" }, el("span", {}, count(files.length)), el("span", {}, lasting(lengthOf(files))));
+const plus = (text, kind = "") => el("button", { type: "button", class: `plus ${kind}`, "data-key": "add", onclick: chooseFiles }, icon(PLUS, 15), text);
+function time(seconds, tail, tag = "span") {
+    const w = say(), big = seconds === null ? null : large(seconds);
+    if (big)
+        return el(tag, { class: "time" }, el("span", {}, upper(w.about)), el("b", {}, big.n), el("span", {}, `${big.unit} ${tail}`.trim()));
+    return el(tag, { class: "time words" }, seconds === null ? w.noTimeYet : `${upper(w.underMinute)} ${tail}`.trim());
+}
 function startScreen() {
-  return el("section", { class: "start" },
-    el("h1", {}, "فایل‌های صوتی کلاس را اینجا بیندازید"),
-    el("p", { class: "lead" }, "برنامه به آن‌ها گوش می‌دهد و متن فارسی‌شان را برایتان می‌نویسد."),
-    el("div", { class: "do" }, button("انتخاب فایل‌ها", chooseFiles, "main big")),
-    el("p", { class: "soft" }, "فایل ضبط گوشی، MP3، M4A، WAV و ویدیو هم قبول است."),
-    el("p", { class: "soft" }, "تا وقتی خودتان «آنلاین» را انتخاب نکنید، صدایی از این کامپیوتر بیرون نمی‌رود."));
+    const w = say();
+    return [el("div", { class: "start" }, el("h1", { class: "side" }, el("span", { class: "calm" }, w.startTitle), el("span", { class: "over" }, w.startDrop)), story(), el("div", { class: "side do" }, button(w.chooseFiles, chooseFiles, "main"), el("p", {}, w.startFormats, el("br"), w.startPrivacy)))];
 }
-
-function option(engine, title, lines, usable) {
-  return el("label", { class: "choice" + (usable ? "" : " off") },
-    el("input", { type: "radio", name: "engine", checked: choice === engine && usable, disabled: !usable, "data-key": engine,
-      onchange: () => { choice = engine; draw(); } }),
-    el("span", {}, el("b", {}, title), lines));
+function chooseScreen(files, waiting) {
+    const { local, online, stopping } = state, w = say(), isOnline = choice === "online";
+    const place = (engine, title, usable, lines) => el("label", { class: `place ${engine} ${usable ? "" : "off"}` }, el("span", { class: "pick" }, el("input", { type: "radio", name: "where", checked: choice === engine, disabled: !usable, "data-key": engine,
+        onchange: () => { choice = engine; draw(); } }), title), lines);
+    const go = isOnline ? button(w.sendAndBegin(waiting.length), () => begin("online"), "main", { "data-key": "go", disabled: stopping })
+        : button(stopping ? w.saving : w.begin, () => begin("local"), "main", { "data-key": "go", disabled: stopping || !local.ready });
+    return [
+        stage(files, (f) => (f.state === "waiting" ? { words: minutes(f.seconds), remove: true } : lookOf(f)), () => null, 0.42, el("div", { class: "panel", role: "radiogroup", "aria-label": w.where }, place("local", w.here, true, local.ready
+            ? [local.measuring ? el("span", { class: "time words" }, w.measuring) : time(total(waiting, "local"), ""), el("span", { class: "cost" }, w.free), el("span", {}, w.hereSound)]
+            : el("span", {}, w.hereLater)), place("online", w.online, online.ready, online.ready
+            ? [time(total(waiting, "online"), ""), el("span", { class: "cost" }, upper(dollars(cost(waiting)))), el("span", {}, w.onlineSound)]
+            : el("span", {}, w.onlineNoKey))), toPlace(files, files.length, isOnline ? 750 : 250)),
+        bar([summary(waiting, "h1"), plus(w.addMore, "last")], go)
+    ];
 }
-
-function modelLines() {
-  const { download, download_failed } = state.local;
-  if (download !== null) return el("span", {}, `در حال دانلود فایل زبان فارسی: ${whole.format(download * 100)}٪`);
-  return [
-    el("span", {}, download_failed ? "دانلود نیمه‌کاره ماند. اینترنت را نگاه کنید و دوباره بزنید." : "یک بار باید فایل زبان فارسی دانلود شود. بعد از آن اینترنت لازم نیست."),
-    button("دانلود", () => act(() => api().get_model()), "short"),
-  ];
+// Sending is chosen again each time, so the choice goes back to this computer.
+const begin = (engine) => { choice = "local"; act(() => api().start(engine)); };
+function workingScreen(files, left, busy) {
+    const w = say(), { running, stopping, recent, battery } = state;
+    const lead = busy ?? left.find(started) ?? left[0], paused = !running;
+    const others = left.filter((f) => f !== lead && !started(f) && f.engine !== lead.engine);
+    const elsewhere = (engine) => left.filter((f) => f !== busy && !started(f) && f.engine !== engine);
+    // Offer the other place. If everything is already going there, offer the way back.
+    let other = lead.engine === "online" ? "local" : "online";
+    if (!elsewhere(other).length)
+        other = lead.engine;
+    const move = elsewhere(other);
+    const toSend = left.filter((f) => f !== busy && f.engine === "online").length;
+    const switchTo = async () => {
+        if (other === "online" && !(await ask(w.askTitle(move.length), [upper(about(total(move, "online") ?? 0)), upper(dollars(cost(move)))], [w.askText(move.length), lead.engine === "local" ? w.askStays : ""].join(" ").trim(), w.askYes(move.length), w.askNo)))
+            return;
+        begin(other);
+    };
+    const now = stopping ? w.saving : paused ? w.paused : busy ? w.nth(files.indexOf(busy) + 1, files.length) : w.starting;
+    // The end of the last sentence is black, what came before it is grey.
+    const cut = Math.max(...[". ", "؟ ", "! "].map((end) => recent.lastIndexOf(end))) + 1;
+    return [
+        battery && running && el("div", { class: "strip side", role: "status" }, batterySign(), w.battery),
+        stage(files, lookOf, (f, middle, high, crowd) => {
+            if (f !== lead)
+                return null;
+            const kind = paused ? "wait" : "wave";
+            return [[kind, crowd ? waves(f.id, middle, high * 0.46, 30, 0, 0.98) : river(f.id, middle, high * 0.44, 60, 750, 98)]];
+        }, 0.42, el("div", { class: "panel" }, el("div", {}, time(total(left, "local"), w.left, "h1"), el("span", { class: "now" }, now), el("span", {}, lead.engine === "online" ? w.online : w.hereFree), others.length > 0 && el("span", {}, lead.engine === "local" ? w.othersOnline(others.length) : w.othersHere(others.length))), el("div", { class: `latest ${paused ? "" : "on"}` }, el("h2", {}, w.latest), busy?.engine === "online" // only then: between two recordings nothing is busy, and nothing was sent
+            ? el("p", { class: "live" }, w.serviceListens)
+            : recent ? el("div", { class: "live", lang: "fa", dir: "rtl" }, cut > 0 && el("span", { class: "old" }, recent.slice(0, cut)), el("span", {}, recent.slice(cut).trim(), el("i", { class: "caret" })))
+                : el("p", { class: "live" }, paused ? "" : w.listening)))),
+        bar([el("p", {}, w.safe), move.length > 0 && state[other].ready && !stopping && link(other === "online" ? w.restOnline : w.restHere, switchTo, "last")], paused ? button(toSend ? w.sendAndGoOn(toSend) : w.goOn, () => act(() => api().resume()), "main", { "data-key": "go", disabled: stopping })
+            : button(w.pause, () => act(() => api().pause()), "main", { "data-key": "go" }))
+    ];
 }
-
-function chooseSide(waiting) {
-  const { local, online } = state;
-  if (choice === "online" && !online.ready) choice = "local";
-  const movable = waiting.filter((f) => !started(f));
-  const estimate = (engine) => {
-    const t = total(waiting, engine);
-    return t === null ? "زمان هنوز معلوم نیست" : about(t);
-  };
-  const soft = (text) => el("span", { class: "soft small" }, text);
-  const begun = waiting.some(started);
-  const go = choice === "online" && movable.length
-    ? button(`فرستادن ${count(movable.length)} و شروع`, () => act(() => api().start("online")), "main")
-    : button(begun ? "ادامهٔ نوشتن" : "شروع نوشتن", () => act(() => api().start(choice)), "main",
-        { disabled: (!local.ready && waiting.some((f) => !started(f) || f.engine === "local")) || state.stopping });
-  return el("aside", {},
-    el("h2", {}, "کجا نوشته شود؟"),
-    option("local", "روی همین کامپیوتر", local.ready
-      ? [el("span", { class: "time" }, local.measuring ? "در حال اندازه‌گیری…" : estimate("local")), el("span", {}, "رایگان، بدون اینترنت"), soft("صدا از کامپیوتر شما بیرون نمی‌رود.")]
-      : modelLines(), local.ready),
-    option("online", "آنلاین", online.ready
-      ? [el("span", { class: "time" }, estimate("online")), el("span", {}, dollars(cost(movable))), soft("صدا برای سرویس ElevenLabs فرستاده می‌شود.")]
-      : soft("برای این کار، یک بار باید کلید سرویس را در تنظیمات وارد کرد."), online.ready),
-    begun && el("p", { class: "soft small" }, "فایل نیمه‌کاره همان‌جا که شروع شده تمام می‌شود."),
-    el("div", { class: "actions" }, go, link("افزودن فایل دیگر", chooseFiles)));
+function alarmScreen(files, left, alarm, look, special) {
+    const [main, ...rest] = alarm.ways;
+    return [
+        stage(files, look, special, 0.42, el("section", { class: "panel alarm", role: "alert", "data-scroll": "alarm" }, sign(alarm.mark ?? ALERT), el("h1", {}, alarm.title), el("p", {}, alarm.what), alarm.loading !== undefined && el("div", { class: "load" }, el("div", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.floor(alarm.loading * 100), "aria-label": alarm.title }, el("i", { style: `width:${alarm.loading * 100}%` })), el("span", {}, say().language.part(alarm.loading))), el("p", { class: "point" }, icon(TICK, 18), el("span", {}, alarm.kept)), el("p", { class: "point" }, icon(ONWARD, 18, "flow"), el("span", {}, alarm.next)), el("div", { class: "ways" }, rest.map(([text, work]) => button(text, work, "outlined"))))),
+        bar(summary(left, "h2"), main && button(main[0], main[1], "main", { "data-key": "go" }))
+    ];
 }
-
-function workingSide(waiting, busy) {
-  const other = busy && busy.engine === "online" ? "local" : "online";
-  const move = waiting.filter((f) => !started(f) && f.engine !== other);
-  const can = move.length && state[other].ready;
-  const switchTo = async () => {
-    if (other === "online" && !(await ask("صدا فرستاده شود؟",
-      `${count(move.length)} برای سرویس ElevenLabs فرستاده می‌شود و ${dollars(cost(move))} هزینه دارد.`, "بله، بفرست"))) return;
-    act(() => api().start(other));
-  };
-  return el("aside", {},
-    busy && busy.engine === "local"
-      ? [el("h2", {}, "آخرین جمله‌ها"), el("p", { class: "ruled" }, state.recent || "در حال گوش دادن…")]
-      : [el("h2", {}, "فرستاده شد"), el("p", {}, "سرویس آنلاین دارد گوش می‌دهد. جواب هر فایل معمولاً چند دقیقه طول می‌کشد.")],
-    el("p", { class: "soft" }, "اگر برنامه را ببندید یا لپ‌تاپ خاموش شود، چیزی از دست نمی‌رود. دفعهٔ بعد از همین‌جا ادامه می‌دهد."),
-    state.battery && el("p", {}, "لپ‌تاپ به برق وصل نیست. بهتر است شارژر را بزنید."),
-    el("div", { class: "actions" },
-      button("توقف موقت", () => act(() => api().pause())),
-      can && link(other === "online" ? `${count(move.length)} بعدی را آنلاین بنویس` : `${count(move.length)} بعدی را روی همین کامپیوتر بنویس`, switchTo, "strong")));
+function languageScreen(files, left) {
+    const w = say().language, { download, download_failed } = state.local, loading = download !== null;
+    const ways = [loading ? [w.stop, () => act(() => api().stop_model())] : [w.download, () => act(() => api().get_model())]];
+    if (!loading && state.online.ready && !left.some(started))
+        ways.push([w.online, () => { choice = "online"; draw(); }]);
+    return alarmScreen(files, left, {
+        title: loading ? w.loading : download_failed ? w.failed : w.title, what: w.what, kept: w.kept(left.length),
+        next: loading ? w.nextLoading : download_failed ? w.nextFailed : w.next, loading: download ?? undefined, mark: loading ? ARRIVING : undefined, ways,
+    }, lookOf, () => null);
 }
-
-function problemSide(kind, waiting) {
-  const p = PROBLEM[kind] || PROBLEM.crash;
-  return el("aside", {},
-    el("h2", { class: "bad" }, p.title),
-    el("p", { style: "font-size:19px" }, p.text(waiting.length)),
-    p.model && modelLines(),
-    el("div", { class: "actions" },
-      p.retry && button(p.retry, () => act(() => api().resume()), "main"),
-      p.local && state.local.ready && button("نوشتن روی همین کامپیوتر", () => act(() => api().start("local")), p.retry ? "" : "main"),
-      p.settings && button("رفتن به تنظیمات", () => go("settings"))));
+function problemScreen(files, left, kind) {
+    const w = say(), p = w.trouble[kind] ?? w.trouble.crash, broken = left[0];
+    const words = kind === "offline" || kind === "disk" || kind === "folder" || kind === "crash" ? w.halted : w.notSent;
+    const does = {
+        retry: [p.retry ?? w.retry, () => act(() => api().resume())],
+        local: [w.writeRestHere, () => begin("local")],
+        settings: [p.settings ?? w.toSettings, () => go("settings")],
+    };
+    const ways = (WAYS_OUT[kind] ?? ["retry"]).filter((way) => way !== "local" || state.local.ready);
+    return alarmScreen(files, left, { title: p.title, what: p.what(left.length, limit(state.online.cap)), kept: p.kept, next: p.next, ways: ways.map((way) => does[way]) }, (f) => (f === broken ? { kind: "stop", words, bar: f.engine === "local" ? f.progress : 0 } : { ...lookOf(f), remove: false }), (f, middle, high, crowd) => {
+        if (f !== broken)
+            return null;
+        if (crowd)
+            return [["broken", "M1000 80H20"]];
+        return words === w.notSent ? [["broken", missing(middle, 500, 0)]]
+            : [["wave", river(f.id, middle, high * 0.44, 60, 500, 98, 0.5)], ["broken", missing(middle, 500, 0.56)]];
+    });
 }
-
-function unknownSide(f) {
-  return el("aside", {},
-    el("h2", { class: "bad" }, "جواب نرسید"),
-    el("p", { style: "font-size:19px" }, "فایل «", el("bdi", {}, f.name), "» فرستاده شد ولی جواب نرسید. شاید هزینه‌اش کم شده باشد."),
-    el("p", { class: "soft" }, "اگر دوباره بفرستید، ممکن است دو بار حساب شود."),
-    el("div", { class: "actions" },
-      state.local.ready && button("نوشتن روی همین کامپیوتر", () => act(() => api().settle(f.id, "local")), "main"),
-      button(`فرستادن دوباره، ${dollars(cost([f]))}`, () => act(() => api().settle(f.id, "online")))));
+function unknownScreen(files, f) {
+    const w = say().noAnswer, price = dollars(cost([f]));
+    const ways = [[w.again(price), () => act(() => api().settle(f.id, "online"))]];
+    if (state.local.ready)
+        ways.unshift([w.here, () => act(() => api().settle(f.id, "local"))]);
+    return alarmScreen(files, [f], { title: w.title(files.indexOf(f) + 1), what: w.what(price), kept: w.kept, next: w.next, ways }, (one) => ({ ...lookOf(one), remove: false }), (one, middle, high, crowd) => one !== f ? null : crowd ? [["broken", "M1000 80H20"]]
+        : [["wave", river(f.id, middle, high * 0.44, 60, 500, 98, 0.8)], ["broken", missing(middle, 500, 0.86)]]);
 }
-
-function doneSide(done) {
-  const failed = state.files.length - done.length;
-  const yellow = done.reduce((n, f) => n + f.marks, 0);
-  return el("aside", {},
-    failed ? el("h2", { class: "bad" }, `${count(failed)} نوشته نشد`) : el("h2", {}, "همه نوشته شد"),
-    failed > 0 && el("p", {}, "دلیلش کنار نام فایل نوشته شده است. خود فایل صدا دست نخورده است."),
-    done.length > 0 && el("p", { style: "font-size:19px" }, "متن‌ها در این پوشه‌اند: ", el("bdi", {}, state.folder)),
-    yellow > 0 && el("p", { class: "soft" }, `${whole.format(yellow)} جا خوب شنیده نشده و زرد است. موقع خواندن می‌توانید همان‌جا را گوش کنید.`),
-    el("div", { class: "actions" },
-      button("افزودن فایل دیگر", chooseFiles, "main"),
-      done.length > 0 && link("پاک کردن این فهرست (متن‌ها می‌مانند)", () => act(() => api().clear_finished()))));
+function doneScreen(files, done) {
+    const w = say(), bad = files.length - done.length, doubts = done.reduce((n, f) => n + f.marks, 0);
+    return [
+        stage(files, (f) => (f.state === "done" && f.marks ? { ...lookOf(f), words: w.doubts(f.marks) } : lookOf(f)), () => null, 0.95, el("div", { class: "panel" }, el("div", { class: "end" }, el("h1", {}, bad ? w.someWritten(done.length, bad) : w.allWritten), done.length ? [el("span", {}, w.savedIn), path(state.folder)] : el("span", {}, w.notWrittenWhy)), done.length > 0 && el("div", { class: doubts ? "tint" : "" }, doubts > 0 && el("span", { class: "time" }, el("b", {}, whole(doubts)), el("span", {}, w.doubtPlaces(doubts))), el("span", {}, doubts ? w.doubtNote : w.noDoubts)))),
+        done.length
+            ? bar([plus(w.addMore, "text"), link(w.clearList, () => act(() => api().clear_finished())), el("span", { class: "soft" }, w.clearNote)], button(w.openFolder, openFolder, "main", { "data-key": "go" }))
+            : bar(summary(files, "h2"), button(w.addMore, chooseFiles, "main", { "data-key": "go" }))
+    ];
 }
-
 function listScreen() {
-  const files = state.files;
-  if (!files.length) return [startScreen()];
-  const done = files.filter((f) => f.state === "done");
-  const waiting = files.filter((f) => f.state === "waiting");
-  const busy = files.find((f) => f.state === "writing" || f.state === "preparing");
-  const unknown = files.find((f) => f.state === "unknown");
-  const soFar = done.length ? `${count(done.length)} نوشته شد، ` : "";
-
-  if (unknown && !busy) return [book(`${soFar}${whole.format(1)} فایل نامشخص`, "باید تصمیم بگیرید"), unknownSide(unknown)];
-  const left = [...waiting, ...(busy ? [busy] : [])]; // while it retries, one of them is busy for a moment
-  if (state.hold && left.length) return [book(`${soFar}${count(left.length)} مانده`, "متوقف شده"), problemSide(state.hold.kind, left)];
-  if (state.running && (busy || waiting.length)) {
-    const time = total(left, "local");
-    const nth = files.indexOf(busy) + 1;
-    return [book(time === null ? "در حال نوشتن" : `${about(time)} مانده`,
-      busy ? `فایل ${whole.format(nth)} از ${whole.format(files.length)}، ${busy.engine === "online" ? "آنلاین" : "روی همین کامپیوتر"}` : "در حال شروع"),
-      workingSide(waiting, busy)];
-  }
-  if (waiting.length || busy) {
-    return [book(state.stopping ? "در حال ذخیره و توقف" : `${soFar}${count(left.length)} آماده است`,
-      `در مجموع ${lasting(left.reduce((s, f) => s + f.seconds, 0))}`), chooseSide(left)];
-  }
-  return [book(`${count(done.length)} نوشته شد`, `در مجموع ${lasting(done.reduce((s, f) => s + f.seconds, 0))}`), doneSide(done)];
+    const { files, hold, running, local, online } = state;
+    if (!files.length)
+        return startScreen();
+    if (!online.ready)
+        choice = "local";
+    const busy = files.find((f) => f.state === "writing" || f.state === "preparing");
+    const left = files.filter((f) => f === busy || f.state === "waiting"); // while it retries, one of them is busy for a moment
+    const unknown = files.find((f) => f.state === "unknown");
+    if (unknown && !busy)
+        return unknownScreen(files, unknown);
+    if (!left.length)
+        return doneScreen(files, files.filter((f) => f.state === "done"));
+    if (hold && hold.kind !== "no_model")
+        return problemScreen(files, left, hold.kind);
+    if (!running && !local.ready && choice === "local")
+        return languageScreen(files, left);
+    if (running || busy || left.some(started))
+        return workingScreen(files, left, busy);
+    return chooseScreen(files, left);
 }
-
 // Reading
 const sound = $("sound");
+let wanted; // where she asked to listen, also before the sound is ready
 let triedCopy = false;
-
 async function read(id) {
-  const text = await api().transcript(id);
-  if (!text) return;
-  reading = { ...text, at: -1 };
-  triedCopy = false;
-  sound.src = text.sound || "";
-  go("read");
+    const text = await api().transcript(id);
+    if (!text)
+        return;
+    reading = { ...text, spot: -1 };
+    triedCopy = false;
+    wanted = undefined;
+    sound.src = text.sound ?? "";
+    go("read");
 }
-
 // Some phone formats don't play in a window. Then ask Python for a copy that does.
 sound.addEventListener("error", async () => {
-  if (!reading || triedCopy || !reading.sound) return;
-  triedCopy = true;
-  const at = sound.wanted || 0;
-  notice("در حال آماده کردن صدا…");
-  const copy = await api().playable(reading.id);
-  notice(copy ? "" : "صدای این فایل پخش نمی‌شود.");
-  if (copy) { sound.src = copy; if (sound.wanted !== undefined) playFrom(at); }
+    if (!reading || triedCopy || !reading.sound)
+        return;
+    triedCopy = true;
+    const id = reading.id, at = wanted;
+    notice(say().preparingSound);
+    const copy = await api().playable(id);
+    notice(copy ? "" : say().cantPlay);
+    if (!copy || reading?.id !== id)
+        return; // she may have opened another text meanwhile
+    sound.src = copy;
+    if (at !== undefined)
+        playFrom(at);
 });
-
 function playFrom(seconds) {
-  sound.wanted = Math.max(0, seconds);
-  sound.currentTime = sound.wanted;
-  sound.play().catch(() => {});
+    wanted = Math.max(0, seconds);
+    sound.currentTime = wanted;
+    sound.play().catch(() => { });
 }
-
 function readScreen() {
-  const yellows = [];
-  const parts = reading.paragraphs.map((p) => el("div", { class: "part" },
-    el("button", { type: "button", class: "link", "aria-label": `پخش از ${clock(p.start)}`, onclick: () => playFrom(p.start) }, clock(p.start)),
-    el("p", {}, p.runs.map((r, i) => {
-      const space = i ? " " : "";
-      if (r.at === null || r.at === undefined) return space + r.text;
-      // A link, because a button can't wrap over two lines.
-      const spot = el("a", { href: "#", role: "button", class: "yellow", title: YELLOW[r.reason], onclick: (e) => { e.preventDefault(); show(yellows.indexOf(spot)); } },
-        r.text || `[${YELLOW[r.reason]}]`);
-      spot.at = r.at;
-      yellows.push(spot);
-      return [space, spot];
+    const w = say(), text = reading;
+    const doubts = [];
+    const place = (at) => `${Math.max(0, Math.min(100, (at / text.seconds) * 100))}%`;
+    const parts = text.paragraphs.map((p) => el("div", { class: "part" }, el("button", { type: "button", "aria-label": w.playFrom(clock(p.start)), onclick: () => playFrom(p.start) }, clock(p.start)), el("p", { lang: "fa", dir: "rtl" }, p.runs.map((r, i) => {
+        const space = i ? " " : "";
+        if (r.at === null)
+            return space + r.text;
+        const index = doubts.length;
+        // A link, because a button can't wrap over two lines.
+        const node = el("a", { href: "#", role: "button", class: "doubt", title: `${w.doubt[r.reason]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`, onclick: (e) => { e.preventDefault(); show(index); } }, r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason]}]`), "\u2060", doubtSign());
+        doubts.push({ node, tick: el("b", { style: `top:${place(r.at)}` }), at: r.at });
+        return [space, node];
     }))));
-
-  function show(index) {
-    if (!yellows.length) return;
-    yellows[reading.at]?.classList.remove("now");
-    reading.at = (index + yellows.length) % yellows.length;
-    const spot = yellows[reading.at];
-    spot.classList.add("now");
-    spot.scrollIntoView({ block: "center" });
-    playFrom(spot.at - 2);
-  }
-
-  const play = el("button", { type: "button", class: "play", "aria-label": "پخش", onclick: () => (sound.paused ? sound.play().catch(() => {}) : sound.pause()) }, icon(PLAY, "#fff", true));
-  const bar = el("input", { type: "range", min: 0, max: Math.floor(reading.seconds), step: 1, value: 0, "aria-label": "جای پخش", oninput: () => { sound.wanted = sound.currentTime = Number(bar.value); } });
-  const now = el("span", {}, clock(0));
-  sound.ontimeupdate = () => { bar.value = sound.currentTime; now.textContent = clock(sound.currentTime); };
-  sound.onplay = sound.onpause = () => {
-    play.replaceChildren(icon(sound.paused ? PLAY : PAUSE, "#fff", true));
-    play.setAttribute("aria-label", sound.paused ? "پخش" : "توقف");
-  };
-  const file = (work) => async () => { if (!(await work(reading.id))) notice("فایل متن سر جایش نیست. شاید جابه‌جا یا پاک شده باشد."); };
-
-  return [el("section", { class: "read" },
-    el("div", { class: "head" },
-      el("div", {}, el("h1", {}, el("bdi", {}, reading.name)),
-        el("p", { class: "soft" }, yellows.length ? `${whole.format(yellows.length)} جای زرد را برنامه خوب نشنیده است. رویشان بزنید و گوش کنید.` : "برنامه جای نامطمئنی پیدا نکرد.")),
-      el("div", { class: "row" }, button("نشان دادن در پوشه", file((id) => api().show_text(id))), button("باز کردن فایل متن", file((id) => api().open_text(id)), "main"))),
-    el("div", { class: "page" }, el("div", { class: "sheet" }, parts)),
-    reading.sound
-      ? el("div", { class: "player" }, play, now, bar, el("span", { class: "soft" }, clock(reading.seconds)), yellows.length > 0 && link("جای زرد بعدی", () => show(reading.at + 1), "strong"))
-      : el("div", { class: "player" }, "فایل صدا جابه‌جا شده است، پس پخش نمی‌شود. متن سر جایش است."))];
+    const counter = el("span", { class: "counter" }, whole(doubts.length));
+    function show(index, listen = true) {
+        if (!doubts.length)
+            return;
+        const mark = (on) => { for (const n of [doubts[text.spot]?.node, doubts[text.spot]?.tick])
+            n?.classList.toggle("now", on); };
+        mark(false);
+        text.spot = (index + doubts.length) % doubts.length;
+        mark(true);
+        counter.textContent = `${whole(text.spot + 1)} / ${whole(doubts.length)}`;
+        doubts[text.spot].node.scrollIntoView({ block: "center" });
+        if (listen)
+            playFrom(doubts[text.spot].at - 2);
+    }
+    const play = el("button", { type: "button", class: "play", onclick: () => (sound.paused ? sound.play().catch(() => { }) : sound.pause()) });
+    const seek = el("input", { type: "range", dir: "ltr", min: 0, max: Math.floor(text.seconds), step: 1, value: 0, "aria-label": w.position, "aria-orientation": "vertical",
+        oninput: () => { wanted = sound.currentTime = Number(seek.value); showTime(); } });
+    const now = el("span"), handle = el("div", { class: "handle", "aria-hidden": "true" }, now);
+    const wave = ribbon(text.id);
+    const picture = svg("0 0 380 1000", [["path", { class: "wait", d: wave }], ["path", { class: "wave heard", d: wave }]], { preserveAspectRatio: "none" });
+    const heard = picture.querySelector(".heard");
+    function showTime() {
+        const at = place(sound.currentTime);
+        seek.value = String(sound.currentTime);
+        seek.setAttribute("aria-valuetext", clock(sound.currentTime));
+        handle.style.top = at;
+        heard.style.clipPath = `polygon(0 0, 100% 0, 100% ${at}, 0 ${at})`;
+        now.textContent = clock(sound.currentTime);
+    }
+    const showPlay = () => {
+        play.replaceChildren(playIcon(sound.paused));
+        play.setAttribute("aria-label", sound.paused ? w.play : w.stopPlaying);
+    };
+    sound.ontimeupdate = showTime;
+    sound.onplay = sound.onpause = showPlay;
+    showTime();
+    showPlay();
+    if (text.spot >= 0)
+        requestAnimationFrame(() => show(text.spot, false)); // after changing the language
+    const file = (work) => async () => { if (!(await work(text.id)))
+        notice(w.textGone); };
+    return [el("div", { class: "reading" }, el("section", {}, el("div", { class: "side head" }, el("h1", {}, el("bdi", {}, text.name)), link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))), el("div", { class: "page", tabIndex: 0, role: "group", "aria-label": w.text }, el("div", { class: "sheet", dir: "rtl" }, parts))), text.sound
+            ? el("aside", { class: "player", "aria-label": w.play }, el("div", { class: "track" }, picture, doubts.map((d) => d.tick), handle, seek), el("div", { class: "keys" }, play, doubts.length
+                ? el("button", { type: "button", class: "next", onclick: () => show(text.spot + 1) }, el("span", {}, w.nextDoubt), counter)
+                : el("p", {}, w.noDoubts)))
+            : el("aside", { class: "player" }, el("p", {}, w.soundMoved)))];
 }
-
 // Settings
 function settingsScreen() {
-  const { local, online } = state;
-  const section = (title, ...items) => el("section", {}, el("h2", {}, title), el("div", {}, items));
-  const item = (text, control) => el("div", { class: "item" }, el("div", {}, text), control);
-
-  const localItem = !local.ready ? item(modelLines(), "")
-    : item(local.measuring ? "در حال اندازه‌گیری…" : local.speed ? ["این لپ‌تاپ هر یک ساعت صدا را در ", el("b", {}, about(3600 / local.speed)), " می‌نویسد."] : "سرعت اندازه‌گیری نشد.",
-        button("اندازه‌گیری دوباره", () => act(() => api().measure()), "short", { disabled: local.measuring || state.running }));
-
-  const keyBox = el("input", { type: "password", id: "key", autocomplete: "off", dir: "ltr", "data-key": "key" });
-  const keyItem = online.ready
-    ? item(["کلید ElevenLabs ذخیره شده است.", el("br"), el("span", { class: "soft" }, "کلید در بخش امن ویندوز نگه‌داری می‌شود.")],
-        button("پاک کردن کلید", () => act(() => api().forget_key()), "short"))
-    : item([el("label", { htmlFor: "key" }, "کلید ElevenLabs"), el("br"), el("span", { class: "soft" }, "کلید در بخش امن ویندوز نگه‌داری می‌شود.")],
-        el("div", { class: "row" }, keyBox, button("ذخیرهٔ کلید", () => act(async () => { if (!(await api().save_key(keyBox.value))) notice("کلید ذخیره نشد."); }), "short")));
-
-  const cap = el("input", { type: "text", inputMode: "decimal", id: "cap", value: whole.format(online.cap), style: "width:110px;text-align:center", "data-key": "cap",
-    onchange: () => {
-      const n = Number(cap.value.replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace("٫", "."));
-      if (cap.value.trim() && n >= 0 && n <= 1000) act(() => api().set_cap(n));
-      else { notice("سقف هزینه باید عددی بین ۰ و ۱۰۰۰ باشد."); cap.value = whole.format(online.cap); }
-    } });
-
-  return [el("section", { class: "settings" }, el("div", {},
-    el("h1", {}, "تنظیمات"),
-    section("محل متن‌ها", item(["متن‌ها در این پوشه ذخیره می‌شوند:", el("br"), el("bdi", { dir: "ltr" }, state.folder)], button("عوض کردن پوشه", () => act(() => api().choose_folder()), "short"))),
-    section("روی همین کامپیوتر", localItem),
-    section("آنلاین", keyItem, item([el("label", { htmlFor: "cap" }, "سقف هزینه در ماه (دلار)"), el("br"),
-      el("span", { class: "soft" }, `این ماه ${online.spent ? dollars(online.spent) : "چیزی"} خرج ${online.spent ? "شده" : "نشده"}. به سقف که برسد، برنامه چیزی نمی‌فرستد.`)], cap)),
-    el("p", { class: "soft small", style: "padding-top:16px" }, `نسخهٔ ${state.version.replace(/\d/g, (d) => whole.format(d))}`)))];
+    const { local, online, folder, version, running } = state, w = say();
+    const section = (title, ...items) => el("section", { class: "side" }, el("h2", {}, title), items);
+    const { download, download_failed } = local;
+    const keyBox = el("input", { type: "password", id: "key", autocomplete: "off", dir: "ltr", "data-key": "key" });
+    const saveKey = () => act(async () => { if (!(await api().save_key(keyBox.value)))
+        notice(w.keyNotSaved); });
+    const shown = UP_TO_TWO[lang].format(online.cap);
+    const wide = () => { capBox.style.width = `${Math.max(1.4, 0.62 * capBox.value.length + 0.3)}em`; };
+    const capBox = el("input", { type: "text", inputMode: "decimal", id: "cap", value: capTyped ?? shown, "data-key": "cap", oninput: () => { capTyped = capBox.value; wide(); } });
+    wide();
+    const save = async () => {
+        const typed = capBox.value.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace("٫", ".").trim(), n = Number(typed);
+        if (!typed || !(n >= 0 && n <= 1000))
+            return notice(w.capWrong);
+        let kept = true;
+        await act(async () => {
+            if (!online.ready && keyBox.value.trim())
+                kept = await api().save_key(keyBox.value);
+            await api().set_cap(n);
+            capTyped = null;
+            drawn = ""; // also when she is still in the field
+            notice(kept ? w.saved : w.keyNotSaved);
+        });
+    };
+    for (const box of [keyBox, capBox])
+        box.addEventListener("keydown", (e) => { if (e.key === "Enter")
+            save(); });
+    return [el("div", { class: "settings", "data-scroll": "settings" }, section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, () => act(() => api().choose_folder())))), section(w.speed, local.ready
+            ? [local.measuring ? el("div", { class: "time words" }, w.measuring) : local.speed ? time(3600 / local.speed, w.perHour, "div") : el("p", {}, w.noSpeed),
+                el("div", {}, link(w.measureAgain, () => act(() => api().measure()), "", { disabled: local.measuring || running }))]
+            : download !== null
+                ? [el("p", {}, w.language.loading), el("p", {}, w.language.part(download)), el("div", {}, link(w.language.stop, () => act(() => api().stop_model())))]
+                : [el("p", {}, download_failed ? w.language.nextFailed : w.language.what), el("div", {}, link(w.language.download, () => act(() => api().get_model())))]), section(w.key, online.ready
+            ? [el("p", { class: "thin" }, w.keySaved), el("p", {}, w.keyNote), el("div", {}, link(w.forgetKey, () => act(() => api().forget_key())))]
+            : [el("label", { htmlFor: "key" }, w.keyLabel), keyBox, el("div", {}, link(w.saveKey, saveKey))]), section(w.cap, el("label", { class: "time" }, capBox, el("span", {}, w.perMonth)), el("div", { class: "spent" }, el("div", { "aria-hidden": "true" }, el("i", { style: `width:${online.cap ? Math.min(100, (online.spent / online.cap) * 100) : 100}%` })), el("span", {}, w.spent(online.spent))))),
+        bar([el("p", {}, w.capNote), el("span", { class: "soft last" }, w.version(version))], button(w.save, save, "main", { "data-key": "go" }))];
 }
-
 // Drawing
 function go(where) {
-  view = where;
-  if (where !== "read") { sound.pause(); reading = null; }
-  drawn = "";
-  draw();
-}
-
-function draw() {
-  if (!state) return;
-  // The reading screen never changes by itself, and redrawing it would lose her place.
-  const key = view === "read" ? "read" + reading.id : JSON.stringify([view, choice, state]);
-  if (key === drawn) return;
-  // Don't take a field away while she is typing in it.
-  if (view === "settings" && drawn && document.activeElement?.tagName === "INPUT") return;
-  drawn = key;
-  const focus = document.activeElement?.dataset?.key;
-  const scroll = document.querySelector("[data-scroll]")?.scrollTop;
-  $("main").replaceChildren(...(view === "read" ? readScreen() : view === "settings" ? settingsScreen() : listScreen()));
-  if (focus) [...document.querySelectorAll("[data-key]")].find((n) => n.dataset.key === focus)?.focus({ preventScroll: true });
-  if (scroll) { const list = document.querySelector("[data-scroll]"); if (list) list.scrollTop = scroll; }
-  $("go").textContent = view === "list" ? "تنظیمات" : "برگشت به فهرست";
-  $("demo").hidden = !state.demo;
-}
-
-let asking = false;
-async function refresh(now = false) {
-  if (asking && !now) return;
-  asking = true;
-  try {
-    state = await api().state();
+    view = where;
+    if (where !== "read") {
+        sound.pause();
+        reading = null;
+    }
+    if (where !== "settings")
+        capTyped = null;
+    drawn = "";
     draw();
-  } catch (error) {
-    console.error(error);
-  } finally {
-    asking = false;
-  }
 }
-
-$("go").onclick = () => go(view === "list" ? "settings" : "list");
+function speak(language) {
+    lang = language;
+    drawn = "";
+    notice("");
+    draw();
+}
+function drawTop() {
+    const w = say();
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+    document.title = w.name;
+    $("name").textContent = w.name;
+    $("places").setAttribute("aria-label", w.sections);
+    $("demo").textContent = w.demo;
+    $("demo").hidden = !state.demo;
+    const places = [["list", w.recordings], ["guide", w.guide], ["settings", w.settings]];
+    $("places").replaceChildren(...places.map(([where, text]) => el("button", { type: "button", "data-key": `go-${where}`,
+        "aria-current": view === where || (view === "read" && where === "list") ? "page" : null, onclick: () => go(where) }, text)));
+    for (const node of document.querySelectorAll("[data-lang]"))
+        node.setAttribute("aria-pressed", String(node.dataset.lang === lang));
+}
+function draw() {
+    if (!state)
+        return;
+    // The reading screen never changes by itself, and redrawing it would lose her place.
+    const key = view === "read" ? `read${reading.id}${lang}` : JSON.stringify([view, choice, topic, lang, state]);
+    if (key === drawn)
+        return;
+    // Don't take a field away while she is typing in it.
+    if (view === "settings" && drawn && document.activeElement?.matches("#cap, #key"))
+        return;
+    drawn = key;
+    const focus = document.activeElement?.dataset?.key;
+    const places = new Map([...document.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
+    drawTop();
+    const screen = view === "read" ? readScreen() : view === "guide" ? guideScreen() : view === "settings" ? settingsScreen() : listScreen();
+    $("main").replaceChildren(...flat(screen));
+    if (focus)
+        [...document.querySelectorAll("[data-key]")].find((n) => n.dataset.key === focus)?.focus({ preventScroll: true });
+    for (const n of document.querySelectorAll("[data-scroll]"))
+        n.scrollTop = places.get(n.dataset.scroll) ?? 0;
+}
+let asking = false;
+let changes = 0; // when she changes the language, an older answer must not switch it back
+async function refresh(now = false) {
+    if (asking && !now)
+        return;
+    asking = true;
+    const before = changes;
+    try {
+        state = await api().state();
+        if (before === changes && state.language !== lang)
+            speak(state.language);
+        draw();
+    }
+    catch (error) {
+        console.error(error);
+    }
+    finally {
+        asking = false;
+    }
+}
+for (const node of document.querySelectorAll("[data-lang]"))
+    node.onclick = async () => {
+        changes++;
+        speak(node.dataset.lang);
+        await api().set_language(lang);
+        changes++;
+    };
 let leaving;
 document.addEventListener("dragover", (e) => {
-  e.preventDefault();
-  document.body.classList.add("dropping");
-  clearTimeout(leaving);
-  leaving = setTimeout(() => document.body.classList.remove("dropping"), 300);
+    e.preventDefault();
+    document.body.classList.add("dropping");
+    clearTimeout(leaving);
+    leaving = window.setTimeout(() => document.body.classList.remove("dropping"), 300);
 });
 document.addEventListener("drop", (e) => e.preventDefault());
-
-function begin() { refresh(); setInterval(refresh, 1000); }
-if (window.pywebview?.api?.state) begin();
-else window.addEventListener("pywebviewready", begin, { once: true });
+function wake() { refresh(); setInterval(refresh, 1000); }
+if (window.pywebview?.api?.state)
+    wake();
+else
+    window.addEventListener("pywebviewready", wake, { once: true });

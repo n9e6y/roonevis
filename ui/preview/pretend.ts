@@ -1,0 +1,126 @@
+// A pretend Python, only for looking at the panel in a browser. It lives outside the app and is never shipped.
+// Choose a moment with the small menu in the corner, or press the real buttons: they work.
+
+{
+  const name = (n: number) => `ریاضی، جلسهٔ ${n.toLocaleString("fa-IR")}`;
+  const lengths = [2820, 3240, 2580, 5400, 3060, 4380];
+  const recording = (i: number, more: Partial<Recording> = {}): Recording => ({ id: i + 1, name: name(i + 1), seconds: lengths[i % 6], engine: "local", state: "waiting", progress: 0, error: null, marks: 0, ...more });
+  const finished: Partial<Recording> = { state: "done", progress: 1, marks: 17 };
+  const LONG = "Math_Grade11_Session05_Derivatives-and-Instantaneous-Velocity_Recorded-from-the-back-row_2026-11-14";
+  const list = (...firsts: Partial<Recording>[]) => lengths.map((_, i) => recording(i, { ...(i === 4 ? { name: LONG } : {}), ...firsts[i] }));
+  const SAID = "خب بچه‌ها، سلام. جلسهٔ پیش رسیدیم به سرعت متوسط، امروز می‌خواهیم ببینیم سرعت در یک لحظه یعنی چی. فرض کنید از خونه تا مدرسه ده کیلومتره و شما بیست دقیقه‌ای می‌رسید. این می‌شه متوسط. ولی وسط راه پشت چراغ قرمز وایسادید، اون‌جا سرعتتون صفر بوده. پس متوسط همه‌چیز رو به ما نمی‌گه. حالا دفترهاتون رو باز کنید، این شکل رو با هم بکشیم.".split(" ");
+
+  const fresh = (): PanelState => ({
+    version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
+    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false },
+    online: { ready: true, speed: 40, price: 0.2, cap: 10, spent: 1.35 },
+    folder: "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
+  });
+
+  const moments: Record<string, () => Partial<PanelState>> = {
+    "Start": () => ({}),
+    "Ready": () => ({ files: list() }),
+    "Writing": () => ({ files: list(finished, { state: "writing", progress: 0.42 }), running: true }),
+    "Writing online, on battery": () => ({ files: list(finished, { state: "writing", engine: "online", progress: 0.1 }, { engine: "online" }), running: true, battery: true }),
+    "Half done": () => ({ files: list(finished, { progress: 0.42 }) }),
+    "No internet": () => ({ files: list(finished, { engine: "online" }), hold: { kind: "offline", engine: "online" }, running: true }),
+    "Limit reached": () => ({ files: list(finished, { engine: "online" }), hold: { kind: "cap", engine: "online" } }),
+    "No answer": () => ({ files: list(finished, { state: "unknown", engine: "online" }) }),
+    "No model yet": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null } }),
+    "No key either": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null }, online: { ...fresh().online, ready: false } }),
+    "Paused, rest online": () => ({ files: list(finished, { progress: 0.42 }, { engine: "online" }, { engine: "online" }), recent: SAID.slice(20, 44).join(" ") }),
+    "One recording": () => ({ files: [recording(0)] }),
+    "60 being written": () => ({ files: Array.from({ length: 60 }, (_, i) => recording(i, i < 3 ? finished : i === 3 ? { state: "writing", progress: 0.3 } : {})), running: true }),
+    "All done": () => ({ files: list(finished, finished, finished, finished, finished, finished) }),
+    "One failed": () => ({ files: list(finished, finished, { state: "failed", error: "broken" }, finished, finished, finished) }),
+    "60 recordings, long names": () => ({ files: Array.from({ length: 60 }, (_, i) => recording(i, { ...(i < 9 ? finished : {}), ...(i === 2 ? { name: "Voice recording 2026-11-14 physics second term, extra session with questions from the whole class (copy)" } : {}) })) }),
+  };
+
+  let now = fresh();
+  const show = (moment: string) => { now = { ...fresh(), ...moments[moment]() }; };
+
+  setInterval(() => { // a pretend minute passes every second
+    const { files, local } = now;
+    if (local.download !== null) {
+      local.download += 0.08;
+      if (local.download >= 1) Object.assign(local, { download: null, ready: true, speed: 30 });
+    }
+    if (!now.running || now.hold) return;
+    let busy = files.find((f) => f.state === "writing");
+    if (!busy) {
+      busy = files.find((f) => f.state === "waiting");
+      if (!busy) { now.running = false; return; }
+      busy.state = "writing";
+    }
+    busy.progress = Math.min(1, busy.progress + (60 * local.speed!) / busy.seconds / 20);
+    const at = Math.floor(busy.progress * 400);
+    now.recent = busy.engine === "local" ? Array.from({ length: 24 }, (_, i) => SAID[(at + i) % SAID.length]).join(" ") : "";
+    if (busy.progress === 1) Object.assign(busy, finished);
+  }, 1000);
+
+  function silence(seconds: number): string { // something the player can move through
+    const rate = 3000, bytes = new Uint8Array(44 + seconds * rate).fill(128), view = new DataView(bytes.buffer);
+    [..."RIFF"].forEach((c, i) => view.setUint8(i, c.charCodeAt(0)));
+    view.setUint32(4, 36 + seconds * rate, true);
+    [..."WAVEfmt "].forEach((c, i) => view.setUint8(8 + i, c.charCodeAt(0)));
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+    [..."data"].forEach((c, i) => view.setUint8(36 + i, c.charCodeAt(0)));
+    view.setUint32(40, seconds * rate, true);
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  }
+
+  function transcript(id: number): Transcript {
+    const file = now.files.find((f) => f.id === id)!;
+    const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
+    const paragraphs = Array.from({ length: 17 }, (_, p) => {
+      const start = (p * file.seconds) / 17, words = Array.from({ length: 58 }, (_, i) => SAID[(p * 9 + i) % SAID.length]);
+      const reason = reasons[p % 5], cut = 12 + ((p * 7) % 30), at = start + cut * 0.45;
+      const doubtful = reason === "unwritten" ? "" : words.splice(cut, reason === "seam" ? 3 : 1).join(" ");
+      return { start, runs: [{ text: words.slice(0, cut).join(" "), at: null, reason: null }, { text: doubtful, at, reason }, { text: words.slice(cut).join(" "), at: null, reason: null }] };
+    });
+    return { id, name: file.name, seconds: file.seconds, paragraphs, sound: silence(file.seconds), text_exists: true };
+  }
+
+  const begin = (engine: Engine) => {
+    for (const f of now.files) if (f.state === "waiting" && !f.progress) f.engine = engine;
+    now.hold = null;
+    now.running = true;
+  };
+  window.pywebview = { api: {
+    state: async () => structuredClone(now),
+    set_language: async (language) => { now.language = language; localStorage.setItem("language", language); },
+    choose_files: async () => { now.files = list(); return { added: 6, known: 0, skipped: [{ name: "خراب.mp3", why: "broken" }] }; },
+    remove: async (id) => { now.files = now.files.filter((f) => f.id !== id); },
+    retry: async (id) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine: "local", error: null }); },
+    clear_finished: async () => { now.files = now.files.filter((f) => f.state !== "done"); },
+    start: async (engine) => begin(engine),
+    resume: async () => { now.hold = null; now.running = true; },
+    pause: async () => { now.running = false; for (const f of now.files) if (f.state === "writing") f.state = "waiting"; },
+    settle: async (id, engine) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine }); now.running = true; },
+    transcript: async (id) => transcript(id),
+    playable: async () => null,
+    open_text: async () => true,
+    show_text: async () => true,
+    open_folder: async () => true,
+    choose_folder: async () => { now.folder = "D:\\کلاس\\متن‌ها"; },
+    set_cap: async (dollars) => { now.online.cap = dollars; },
+    save_key: async (key) => (now.online.ready = !!key.trim()),
+    forget_key: async () => { now.online.ready = false; },
+    get_model: async () => { now.local.download = 0; },
+    stop_model: async () => { now.local.download = null; },
+    measure: async () => { now.local.measuring = true; setTimeout(() => (now.local.measuring = false), 2000); },
+  } };
+
+  addEventListener("DOMContentLoaded", () => {
+    const menu = document.createElement("select");
+    menu.id = "moment";
+    menu.title = "Preview only: jump to a moment";
+    menu.style.cssText = "position:fixed;bottom:12px;left:12px;z-index:9;font:14px sans-serif;padding:7px 10px;border-radius:8px;border:1px solid #0B0D14;background:#fff;color:#0B0D14;direction:ltr";
+    menu.append(...Object.keys(moments).map((m) => new Option(m)));
+    menu.value = decodeURIComponent(location.hash.slice(1)) in moments ? decodeURIComponent(location.hash.slice(1)) : "Start";
+    show(menu.value);
+    menu.onchange = () => { location.hash = encodeURIComponent(menu.value); location.reload(); };
+    document.body.append(menu);
+  });
+}

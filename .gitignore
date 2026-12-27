@@ -42,3 +42,6 @@ dist/
 AGENTS.md
 CLAUDE.md
 .DS_Store
+# The panel in TypeScript
+ui/node_modules/
+ui/build/

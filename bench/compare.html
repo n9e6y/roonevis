@@ -4,8 +4,12 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">
 <title>Roonevis bench</title>
-<link rel="stylesheet" href="../src/roonevis/panel/web/tokens.css">
 <style>
+:root { /* its own colours, so a change in the panel can't break this window */
+  --paper: #FFFFFF; --desk: #FBFCFE; --ink: #17213B; --pencil: #525E76; --pen: #1F3E9E; --margin-red: #C8354A;
+  --rule: #CBDAE9; --selected: #E8EFF9; --highlighter: #FFE88A; --field-border: #7A8AA5; --radius: 6px;
+  --font: "Vazirmatn", Tahoma, sans-serif;
+}
 @font-face { font-family: "Vazirmatn"; src: url("../src/roonevis/panel/web/Vazirmatn.woff2") format("woff2"); font-weight: 100 900; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

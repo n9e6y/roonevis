@@ -1,25 +1,29 @@
+/* Two typefaces from the design, both under the SIL Open Font License and never loaded from the internet.
+   Plex's Persian zero looks like a dot, so that one digit comes from Vazirmatn. */
+@font-face { font-family: Zero; src: url("Vazirmatn.woff2") format("woff2"); font-weight: 100 900; unicode-range: U+6F0; }
+@font-face { font-family: Vazirmatn; src: url("Vazirmatn.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: Plex; src: url("Plex-arabic-100.woff2") format("woff2"); font-weight: 100; unicode-range: U+600-6EF, U+6F1-6FF, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Plex; src: url("Plex-latin-100.woff2") format("woff2"); font-weight: 100; unicode-range: U+0-2FF, U+2013-2026; }
+@font-face { font-family: Plex; src: url("Plex-arabic-200.woff2") format("woff2"); font-weight: 200; unicode-range: U+600-6EF, U+6F1-6FF, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Plex; src: url("Plex-latin-200.woff2") format("woff2"); font-weight: 200; unicode-range: U+0-2FF, U+2013-2026; }
+@font-face { font-family: Plex; src: url("Plex-arabic-300.woff2") format("woff2"); font-weight: 300; unicode-range: U+600-6EF, U+6F1-6FF, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Plex; src: url("Plex-latin-300.woff2") format("woff2"); font-weight: 300; unicode-range: U+0-2FF, U+2013-2026; }
+@font-face { font-family: Plex; src: url("Plex-arabic-400.woff2") format("woff2"); font-weight: 400; unicode-range: U+600-6EF, U+6F1-6FF, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Plex; src: url("Plex-latin-400.woff2") format("woff2"); font-weight: 400; unicode-range: U+0-2FF, U+2013-2026; }
+
 :root {
   --paper: #FFFFFF;
-  --desk: #FBFCFE;          /* header, side column */
-  --ink: #17213B;           /* text */
-  --pencil: #525E76;        /* secondary text */
-  --pen: #1F3E9E;           /* buttons, links, progress line */
-  --margin-red: #C8354A;    /* margin line, problems */
-  --rule: #CBDAE9;          /* ruled lines, borders */
-  --selected: #E8EFF9;      /* selected choice */
-  --highlighter: #FFE88A;   /* doubtful passages */
-  --field-border: #7A8AA5;
+  --ink: #000000;       /* text, lines, problems */
+  --blue: #1E349E;      /* the main button, and sound */
+  --outside: #E9EBF0;   /* online: outside this computer */
+  --soft: #4A4F5E;      /* quiet text */
+  --faint: #8A90A0;     /* sound that is still waiting. Never text. */
+  --hair: #DDE0E8;      /* between rows */
+  --doubt: #CFD8FF;     /* only for doubtful places */
 
-  --font: "Vazirmatn", Tahoma, sans-serif;
-  --size-small: 16px;
-  --size-body: 17px;
-  --size-row: 19px;
-  --size-read: 20px;        /* transcript, on 46px lines */
-  --size-title: 30px;
-  --size-start: 40px;
-
-  --radius: 6px;
-  --row: 66px;
-  --read-line: 46px;
-  --margin-column: 88px;    /* right-hand column before the red line */
+  --font: Zero, Plex, Vazirmatn, Tahoma, sans-serif;
+  --gutter: 44px;
+  --panel: 34px;        /* space inside the panel */
+  --big: 104px;         /* the one large number */
 }
+@media (max-width: 1100px) { :root { --gutter: 28px; --panel: 22px; --big: 70px; } }
