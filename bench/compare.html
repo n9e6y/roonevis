@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">
+<title>Roonevis bench</title>
+<link rel="stylesheet" href="../src/roonevis/panel/web/tokens.css">
+<style>
+@font-face { font-family: "Vazirmatn"; src: url("../src/roonevis/panel/web/Vazirmatn.woff2") format("woff2"); font-weight: 100 900; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 15px/1.6 var(--font); color: var(--ink); background: var(--desk); }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--margin-red); outline-offset: 2px; }
+header { padding: 14px 20px 10px; border-bottom: 2px solid var(--rule); display: grid; gap: 8px; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+select { padding: 6px 10px; border: 1px solid var(--field-border); border-radius: var(--radius); background: var(--paper); }
+label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+label.off { color: var(--pencil); cursor: default; }
+input { accent-color: var(--pen); width: 17px; height: 17px; margin: 0; }
+.main { min-height: 40px; padding: 4px 22px; border: 0; border-radius: var(--radius); background: var(--pen); color: #fff; font-weight: 700; cursor: pointer; }
+.main:disabled { opacity: .5; cursor: default; }
+.soft { color: var(--pencil); }
+.legend { font-size: 14px; }
+#page { flex: 1; overflow: auto; background: var(--paper); }
+#empty { padding: 48px 20px; max-width: 60ch; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; }
+col.time { width: 84px; }
+th, td { vertical-align: top; border-bottom: 1px solid var(--rule); border-inline-start: 1px solid var(--rule); padding: 8px 12px; }
+th:first-child, td:first-child { border-inline-start: 0; padding: 8px 6px; position: sticky; left: 0; background: var(--desk); z-index: 1; }
+thead th { position: sticky; top: 0; background: var(--desk); z-index: 2; text-align: start; font-weight: 400; font-size: 14px; border-bottom: 2px solid var(--rule); line-height: 1.5; }
+thead th:first-child { z-index: 3; }
+thead b { display: block; font-size: 16px; }
+thead .facts { font-variant-numeric: tabular-nums; }
+.bad { color: var(--margin-red); overflow-wrap: anywhere; }
+td.text { direction: rtl; text-align: right; font-size: 18px; line-height: 2; overflow-wrap: anywhere; }
+tr.now td { background: var(--selected); }
+td button { border: 0; background: none; color: var(--pen); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 36px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.marks .own { background: var(--highlighter); border-radius: 2px; }
+.lacks { display: none; }
+.marks .lacks { display: inline; color: var(--pencil); font-size: 15px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="line">
+    <label>Recording <select id="recording"></select></label>
+    <button class="main" id="go" type="button" disabled></button>
+    <span id="status" role="status" class="soft"></span>
+  </div>
+  <div class="line" id="models"></div>
+  <div class="line legend">
+    <label><input type="checkbox" id="marks" checked> Mark disagreements</label>
+    <label><input type="checkbox" id="quiet" checked> <span id="quiet-text"></span></label>
+    <span class="soft marks"><span class="own">yellow</span>: fewer than half of the other models wrote it.
+      <span class="lacks">[grey]</span>: most others wrote it, this one didn't. Versions of the same model tend to agree, so listen before you judge.</span>
+  </div>
+</header>
+<div id="page" class="marks"><p id="empty" hidden></p><table id="table" hidden></table></div>
+<audio id="sound" preload="metadata"></audio>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const sound = $("sound");
+let setup, state, table, seen = -1, until = 0, playing = null;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null));
+  return node;
+}
+const clock = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const picked = () => [...document.querySelectorAll("#models input:checked")].map((i) => i.value);
+const titleOf = (name) => setup.models.find((m) => m.name === name).title;
+
+function facts(c) {
+  if (c.error) return [el("div", { className: "bad" }, `Failed: ${c.error}`)];
+  if (c.state === "none") return [el("div", { className: "soft" }, "not run yet")];
+  if (c.state === "old") return [el("div", { className: "bad" }, "cut with other settings, run it again")];
+  return [
+    el("div", { className: "facts" }, `${c.speed ? c.speed.toFixed(1) + "× real time" : "running"} · ${c.words} words`),
+    el("div", { className: "facts" }, `${c.own} differ · ${c.lacks} missing`),
+    el("div", { className: "facts" }, `${c.alone} where all others heard nothing`),
+  ];
+}
+
+function drawTable() {
+  const has = table.rows.length > 0;
+  $("table").hidden = !has;
+  $("empty").hidden = has;
+  $("empty").textContent = !setup.recordings.length ? "Put a recording in bench/audio, then open this window again."
+    : !picked().length ? "Tick at least one model."
+    : "No results for this recording yet. Run the models to see their texts side by side.";
+  const heard = table.columns.filter((c) => c.state === "ready" || c.state === "live").length;
+  const quiet = heard > 1 ? table.rows.filter((r) => r.wrote < 2) : [];
+  $("quiet-text").textContent = `Hide ${quiet.length} pieces where at most one model wrote anything`;
+  if (!has) {
+    const failed = table.columns.filter((c) => c.error).map((c) => `${c.title}: ${c.error}`);
+    if (failed.length) $("empty").textContent = `Failed. ${failed.join(" ")}`;
+    return;
+  }
+  const rows = $("quiet").checked ? table.rows.filter((r) => !quiet.includes(r)) : table.rows;
+  $("table").style.minWidth = `${84 + table.columns.length * 220}px`;
+  $("table").replaceChildren(
+    el("colgroup", {}, el("col", { className: "time" }), ...table.columns.map(() => el("col"))),
+    el("thead", {}, el("tr", {}, el("th", {}, "Listen"), ...table.columns.map((c) =>
+      el("th", { scope: "col" }, el("b", {}, c.title), el("div", { className: "soft" }, c.note), ...facts(c))))),
+    el("tbody", {}, ...rows.map((r) => {
+      const row = el("tr", {}, el("td", {}, el("button", { type: "button", title: `Play to ${clock(r.end)}`, onclick: () => play(r) }, clock(r.start))));
+      row.dataset.start = r.start;
+      for (const c of table.columns) {
+        const cell = el("td", { className: "text", lang: "fa" });
+        const runs = r.cells[c.name];
+        if (runs && !runs.length) cell.append(el("span", { className: "soft" }, "—"));
+        for (const run of runs || []) {
+          cell.append(run.kind === "same" ? run.text : el("span", { className: run.kind }, run.kind === "lacks" ? `[${run.text}]` : run.text), " ");
+        }
+        row.append(cell);
+      }
+      return row;
+    })),
+  );
+  markRow();
+}
+
+function drawState() {
+  const n = picked().length;
+  $("go").textContent = state.running ? "Stop" : n === 1 ? "Run 1 model" : `Run ${n} models`;
+  $("go").disabled = !state.running && (!n || !setup.recordings.length);
+  $("status").textContent = !state.running ? ""
+    : !state.name ? "Stopping"
+    : `${titleOf(state.name)}: ${state.pieces ? `piece ${state.heard} of ${state.pieces}` : "loading"}`
+      + (state.waiting ? `, then ${state.waiting} more` : "");
+}
+
+async function refresh(force = false) {
+  state = await pywebview.api.state();
+  drawState();
+  if (!setup.recordings.length) { table = { columns: [], rows: [] }; drawTable(); return; }
+  if (!force && state.changes === seen) return;
+  seen = state.changes;
+  const wanted = $("recording").value;
+  const got = await pywebview.api.table(wanted, picked());
+  if (wanted !== $("recording").value) return;
+  table = got;
+  if (sound.dataset.from !== table.sound) { sound.dataset.from = sound.src = table.sound; playing = null; }
+  drawTable();
+}
+
+function markRow() {
+  for (const row of document.querySelectorAll("tbody tr")) row.classList.toggle("now", playing !== null && Number(row.dataset.start) === playing);
+}
+function play(row) {
+  if (playing === row.start && !sound.paused) { sound.pause(); return; }
+  playing = row.start;
+  until = row.end;
+  sound.currentTime = row.start;
+  sound.play().catch(() => {});
+  markRow();
+}
+sound.addEventListener("timeupdate", () => { if (playing !== null && sound.currentTime >= until) sound.pause(); });
+sound.addEventListener("pause", () => { playing = null; markRow(); });
+sound.addEventListener("error", () => { $("status").textContent = "This recording's format can't be played here. The models can still read it."; });
+
+$("marks").addEventListener("change", () => $("page").classList.toggle("marks", $("marks").checked));
+$("quiet").addEventListener("change", () => drawTable());
+$("recording").addEventListener("change", () => refresh(true));
+$("go").addEventListener("click", async () => {
+  $("go").disabled = true;
+  if (state.running) await pywebview.api.stop();
+  else await pywebview.api.run($("recording").value, picked());
+  refresh(true);
+});
+
+window.addEventListener("pywebviewready", async () => {
+  setup = await pywebview.api.setup();
+  $("recording").append(...setup.recordings.map((r) => el("option", { value: r }, r)));
+  $("models").append(...setup.models.map((m) => el("label", { className: m.installed ? "" : "off", title: m.note },
+    // The version without the graphics chip writes the same text, only slower, so it is not ticked.
+    el("input", { type: "checkbox", value: m.name, disabled: !m.installed, checked: m.installed && m.name !== "nava-cpu", onchange: () => refresh(true) }),
+    m.installed ? m.title : `${m.title} (not downloaded)`)));
+  const loop = async () => { try { await refresh(); } finally { setTimeout(loop, 500); } };
+  loop();
+});
+</script>
+</body>
+</html>

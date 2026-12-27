@@ -81,7 +81,7 @@ The tests need no model and no internet. They use recordings made of tones whose
 | `src/roonevis/engines/` | The local and online engines, and the pretend ones |
 | `src/roonevis/panel/` | The window, in plain HTML, CSS and JavaScript |
 | `tests/` | The tests |
-| `bench/` | A simulation that tries to break the joining rule, and a script that compares local models |
+| `bench/` | A simulation that tries to break the joining rule, and a window that shows several local models side by side (`uv run python bench/compare.py`) |
 
 ## Licence
 
