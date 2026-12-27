@@ -1,0 +1,25 @@
+:root {
+  --paper: #FFFFFF;
+  --desk: #FBFCFE;          /* header, side column */
+  --ink: #17213B;           /* text */
+  --pencil: #525E76;        /* secondary text */
+  --pen: #1F3E9E;           /* buttons, links, progress line */
+  --margin-red: #C8354A;    /* margin line, problems */
+  --rule: #CBDAE9;          /* ruled lines, borders */
+  --selected: #E8EFF9;      /* selected choice */
+  --highlighter: #FFE88A;   /* doubtful passages */
+  --field-border: #7A8AA5;
+
+  --font: "Vazirmatn", Tahoma, sans-serif;
+  --size-small: 16px;
+  --size-body: 17px;
+  --size-row: 19px;
+  --size-read: 20px;        /* transcript, on 46px lines */
+  --size-title: 30px;
+  --size-start: 40px;
+
+  --radius: 6px;
+  --row: 66px;
+  --read-line: 46px;
+  --margin-column: 88px;    /* right-hand column before the red line */
+}

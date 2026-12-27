@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<!-- The page itself can never talk to the internet. Only the Python side can, when she chooses online. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">
+<title>رونویس</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="name">رونویس</div>
+  <div class="demo" id="demo" hidden>حالت نمایشی: متن‌ها واقعی نیستند</div>
+  <button class="link" id="go" type="button"></button>
+</header>
+<div class="notice" id="notice" role="status" hidden></div>
+<main id="main"></main>
+<dialog id="ask">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <div class="row">
+    <button class="button main" id="ask-yes" type="button"></button>
+    <button class="button" id="ask-no" type="button">نه، برگرد</button>
+  </div>
+</dialog>
+<audio id="sound" preload="metadata"></audio>
+<script src="words.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

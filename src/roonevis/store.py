@@ -1,0 +1,238 @@
+"""The only source of truth. The panel and the worker meet here and nowhere else.
+
+A recording moves through: waiting, preparing, writing, done. Or it ends as failed or unknown.
+"unknown" means that we sent it to an online service and never learned whether it was charged.
+"""
+
+import contextlib
+import hashlib
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+from .model import Mark, Word, from_rows, to_rows
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+    duration REAL NOT NULL, engine TEXT NOT NULL DEFAULT 'local', state TEXT NOT NULL DEFAULT 'waiting',
+    error TEXT, progress REAL NOT NULL DEFAULT 0,
+    text_path TEXT, text_digest TEXT, marks INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pieces (
+    file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, number INTEGER NOT NULL,
+    start REAL NOT NULL, end REAL NOT NULL, words TEXT, PRIMARY KEY (file, number));
+CREATE TABLE IF NOT EXISTS results (
+    file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, engine TEXT NOT NULL,
+    words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY, file INTEGER, name TEXT NOT NULL, service TEXT NOT NULL, dollars REAL NOT NULL,
+    state TEXT NOT NULL, month TEXT NOT NULL, reply TEXT);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def fingerprint(path: Path) -> str:
+    """Recognise a recording by its content, even if it was renamed. Reads at most 3 MB."""
+    size = path.stat().st_size
+    digest = hashlib.sha256(str(size).encode())
+    with open(path, "rb") as file:
+        for at in (0, size // 2, max(0, size - 2**20)):
+            file.seek(at)
+            digest.update(file.read(2**20))
+    return digest.hexdigest()
+
+
+class Answer(NamedTuple):
+    rows: list[sqlite3.Row]
+    rowcount: int
+    lastrowid: int
+
+    def fetchone(self) -> sqlite3.Row | None:
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return self.rows
+
+
+class Connection:
+    """One connection, one thread at a time. The panel answers every click on a new thread, and threads that use a
+    connection at the same moment get each other's counts and transactions."""
+
+    def __init__(self, path: Path):
+        self.lock = threading.RLock()
+        self.raw = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
+        self.raw.row_factory = sqlite3.Row
+
+    def execute(self, sql: str, values=()) -> Answer:
+        with self.lock:
+            done = self.raw.execute(sql, values)
+            return Answer(done.fetchall(), done.rowcount, done.lastrowid)
+
+    @contextlib.contextmanager
+    def together(self):
+        """All of it or nothing, and no other thread or process in between."""
+        with self.lock:
+            self.raw.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self.raw.execute("COMMIT")
+            except BaseException:
+                if self.raw.in_transaction:
+                    self.raw.execute("ROLLBACK")
+                raise
+
+    def close(self) -> None:
+        with self.lock:
+            self.raw.close()
+
+
+class Store:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.db = Connection(folder / "roonevis.sqlite")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")  # survive a power cut, not only a crash
+        self.db.execute("PRAGMA foreign_keys=ON")
+        for table in filter(str.strip, SCHEMA.split(";")):
+            self.db.execute(table)
+
+    def close(self) -> None:
+        self.db.close()
+
+    # Settings
+
+    def get(self, name: str, default=None):
+        row = self.db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def set(self, name: str, value) -> None:
+        self.db.execute("INSERT INTO settings VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                        (name, json.dumps(value, ensure_ascii=False)))
+
+    # Recordings
+
+    def add(self, path: Path, duration: float) -> tuple[int, bool]:
+        """Returns the id, and whether it is new to her list. The same content is never added twice."""
+        mark = fingerprint(path)
+        row = self.db.execute("SELECT id, state, hidden FROM files WHERE fingerprint=?", (mark,)).fetchone()
+        if row:
+            returns = bool(row["hidden"]) and row["state"] != "done"
+            if returns:
+                self.update(row["id"], name=path.stem)
+            # A failed one gets another chance, on this computer: adding a recording is never a choice for online.
+            self.db.execute("UPDATE files SET path=?, hidden=0, engine=CASE state WHEN 'failed' THEN 'local' ELSE engine END, "
+                            "state=CASE state WHEN 'failed' THEN 'waiting' ELSE state END WHERE id=?", (str(path), row["id"]))
+            return row["id"], returns
+        done = self.db.execute("INSERT INTO files (path, name, fingerprint, duration) VALUES (?, ?, ?, ?)",
+                               (str(path), path.stem, mark, duration))
+        return done.lastrowid, True
+
+    def file(self, id: int) -> sqlite3.Row:
+        return self.db.execute("SELECT * FROM files WHERE id=?", (id,)).fetchone()
+
+    def files(self) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM files WHERE hidden=0 ORDER BY id").fetchall()
+
+    def update(self, id: int, **values) -> None:
+        names = ", ".join(f"{name}=?" for name in values)
+        self.db.execute(f"UPDATE files SET {names} WHERE id=?", (*values.values(), id))
+
+    def remove(self, id: int) -> bool:
+        """Take a recording off the list. Never one that is being worked on.
+
+        We hide it and keep the row. A deleted id would go to the next recording, together with the sound and
+        the paid answer stored under it. And if this one returns, its paid answer is still found.
+        """
+        with self.db.together():
+            removed = self.db.execute("UPDATE files SET hidden=1, engine='local', progress=0 "
+                                      "WHERE id=? AND state IN ('waiting', 'failed')", (id,)).rowcount > 0
+            if removed:
+                self.forget_pieces(id)
+        return removed
+
+    def hide_finished(self) -> None:
+        self.db.execute("UPDATE files SET hidden=1 WHERE state='done'")
+
+    def next_waiting(self) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM files WHERE state='waiting' AND hidden=0 ORDER BY id").fetchone()
+
+    def choose_engine(self, engine: str) -> int:
+        """Move waiting recordings. One that is partly written stays where it started."""
+        return self.db.execute(
+            "UPDATE files SET engine=? WHERE state='waiting' AND hidden=0 AND id NOT IN "
+            "(SELECT file FROM pieces WHERE words IS NOT NULL)", (engine,)).rowcount
+
+    def recover(self) -> None:
+        """After a crash. Only the worker calls this, while it holds the lock."""
+        with self.db.together():
+            # Upload finished, answer never saved: it may have been charged.
+            self.db.execute("UPDATE files SET state='unknown' WHERE id IN (SELECT file FROM requests WHERE state='sent')")
+            self.db.execute("UPDATE requests SET state='unknown' WHERE state='sent'")
+            # Upload never finished: not charged.
+            self.db.execute("UPDATE requests SET state='refused' WHERE state='sending'")
+            self.db.execute("UPDATE files SET state='waiting' WHERE state IN ('preparing', 'writing')")
+
+    # Pieces
+
+    def save_plan(self, id: int, pieces: list[tuple[float, float]]) -> None:
+        with self.db.together():
+            for number, (start, end) in enumerate(pieces):
+                self.db.execute("INSERT INTO pieces (file, number, start, end) VALUES (?, ?, ?, ?)", (id, number, start, end))
+
+    def pieces(self, id: int) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM pieces WHERE file=? ORDER BY number", (id,)).fetchall()
+
+    def last_heard(self, id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM pieces WHERE file=? AND words IS NOT NULL ORDER BY number DESC LIMIT 1",
+                               (id,)).fetchone()
+
+    def save_piece(self, id: int, number: int, words: list[Word], progress: float) -> None:
+        with self.db.together():
+            self.db.execute("UPDATE pieces SET words=? WHERE file=? AND number=?",
+                            (json.dumps(to_rows(words), ensure_ascii=False), id, number))
+            self.db.execute("UPDATE files SET progress=? WHERE id=?", (progress, id))
+
+    def forget_pieces(self, id: int) -> None:
+        self.db.execute("DELETE FROM pieces WHERE file=?", (id,))
+
+    # Results
+
+    def finish(self, id: int, engine: str, words: list[Word], marks: list[Mark], seams: list[dict],
+               text_path: Path, digest: str) -> None:
+        with self.db.together():
+            self.db.execute("INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?, ?)", (
+                id, engine, json.dumps(to_rows(words), ensure_ascii=False),
+                json.dumps([[m.start, m.end, m.reason] for m in marks]), json.dumps(seams)))
+            self.db.execute("UPDATE files SET state='done', progress=1, error=NULL, text_path=?, text_digest=?, marks=? "
+                            "WHERE id=?", (str(text_path), digest, len(marks), id))
+
+    def result(self, id: int) -> tuple[list[Word], list[Mark]] | None:
+        row = self.db.execute("SELECT * FROM results WHERE file=?", (id,)).fetchone()
+        if not row:
+            return None
+        return from_rows(json.loads(row["words"])), [Mark(*m) for m in json.loads(row["marks"])]
+
+    # Money. Everything counts as spent unless we know that it was not.
+
+    def begin_request(self, id: int, name: str, service: str, dollars: float) -> int:
+        month = time.strftime("%Y-%m")
+        return self.db.execute(
+            "INSERT INTO requests (file, name, service, dollars, state, month) VALUES (?, ?, ?, ?, 'sending', ?)",
+            (id, name, service, dollars, month)).lastrowid
+
+    def set_request(self, request: int, state: str, reply: str | None = None) -> None:
+        self.db.execute("UPDATE requests SET state=?, reply=COALESCE(?, reply) WHERE id=?", (state, reply, request))
+
+    def saved_reply(self, id: int) -> str | None:
+        """An answer we already paid for."""
+        row = self.db.execute("SELECT reply FROM requests WHERE file=? AND state='done' ORDER BY id DESC",
+                              (id,)).fetchone()
+        return row["reply"] if row else None
+
+    def spent(self) -> float:
+        row = self.db.execute("SELECT COALESCE(SUM(dollars), 0) FROM requests WHERE month=? AND state<>'refused'",
+                              (time.strftime("%Y-%m"),)).fetchone()
+        return row[0]

@@ -1,0 +1,48 @@
+"""The window. All logic lives in `api.py`, so this file stays small."""
+
+import json
+import logging
+from pathlib import Path
+
+from .. import system
+from ..worker import start_logging
+from .api import Api
+
+log = logging.getLogger("roonevis")
+WEB = Path(__file__).parent / "web"
+
+
+def open_panel(folder: Path, demo: bool = False) -> int:
+    import webview
+    from webview.dom import DOMEventHandler
+
+    lock = system.Lock(folder / "panel.lock")
+    if not lock.take():
+        system.tell("رونویس همین حالا باز است.")
+        return 1
+    start_logging(folder)
+    api = Api(folder, demo)
+    window = webview.create_window("رونویس", (WEB / "index.html").as_uri(), js_api=api, width=1366, height=728,
+                                   min_size=(960, 600), background_color="#FFFFFF")
+    api._window = window
+
+    def dropped(event) -> None:
+        files = event["dataTransfer"]["files"]
+        paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+        if paths:
+            window.run_js("window.adding(true)")
+            answer = api.add(paths)
+            window.evaluate_js(f"window.added({json.dumps(answer)})")
+
+    def connect_drop() -> None:
+        # Only this side of pywebview learns the full path of a dropped file.
+        window.dom.document.events.dragover += DOMEventHandler(lambda _: None, True, True, debounce=500)
+        window.dom.document.events.drop += DOMEventHandler(dropped, True, True)
+
+    window.events.loaded += connect_drop
+    window.events.closing += api._runner.pause
+    webview.start()
+    lock.release()  # she may open the window again while the worker finishes
+    # Let the worker save its piece, or receive an answer that is already paid for.
+    api._runner.finish()
+    return 0

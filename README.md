@@ -1,0 +1,88 @@
+# Roonevis (رونویس)
+
+A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the whole window is in Persian, and the only preparation is one download.
+
+Recordings are transcribed on your own computer. You can also choose an online service, one run at a time.
+
+> **Early version (0.1).** The whole path works, from dropping in files to reading the text, and it is tested with synthetic recordings. It has not been measured on real classroom speech yet, and it has not been tested on Windows, its main target. There is no installer yet.
+
+## What it promises
+
+- **Nothing is left out silently.** Every second of a recording is heard. Passages that look doubtful are marked in yellow, and one click plays that moment.
+- **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک.
+- **Your recordings are only read.** They are never changed, moved or deleted.
+- **Stopping is safe.** Work is saved every few seconds, so after a crash or a power cut it continues where it was.
+- **Private by default.** Recordings leave your computer only if you choose online.
+
+## Try it
+
+You need [uv](https://docs.astral.sh/uv/). It installs everything into a `.venv` folder inside the project.
+
+```
+git clone https://github.com/n9e6y/speech-to-text-fa-panel.git
+cd speech-to-text-fa-panel
+uv sync
+uv run roonevis panel --demo
+```
+
+Demo mode opens the real window with pretend engines. It needs no model and no key, and the text it writes is not real.
+
+To transcribe for real, download the speech model once (about 460 MB), then open the app:
+
+```
+uv run roonevis get-model
+uv run roonevis panel
+```
+
+Or work from the command line:
+
+```
+uv run roonevis transcribe lesson.m4a --out texts
+uv run roonevis check
+```
+
+`check` describes your computer and measures how fast it can transcribe.
+
+## The two engines
+
+| | On this computer | Online |
+|---|---|---|
+| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [ElevenLabs](https://elevenlabs.io) Scribe v3 |
+| Cost | Free | About $0.20 per hour of audio (December 2026) |
+| Internet | Only to download the model | Needed |
+| Your recording | Stays on your computer | Is sent to ElevenLabs |
+
+For online use you need your own ElevenLabs key. Enter it in the app's settings or run `uv run roonevis key`. It is kept in your system's credential store, not in a file. The app shows the estimated cost before it sends anything and stops at a monthly limit you can change.
+
+Recordings often contain other people's voices. Make sure you are allowed to record and transcribe them, especially before sending them online.
+
+## How it works
+
+1. The recording is decoded and cut into pieces of at most 18 seconds, in pauses where possible.
+2. Each piece is transcribed with one extra second on both sides, and saved.
+3. Neighbouring pieces are joined by comparing what both heard around the cut.
+4. Doubtful passages are marked, and the text is written as a UTF-8 `.txt` file.
+
+Online, the whole recording is sent as one small file, so steps 1 to 3 are not needed.
+
+## Development
+
+```
+uv run pytest
+```
+
+The tests need no model and no internet. They use recordings made of tones whose exact "words" are known, so every word can be checked from the sound to the text.
+
+`test_the_small_copy_is_complete_and_in_time` currently fails on Apple silicon: an audio decoder plays 0.18 seconds of an artificial tone too loudly.
+
+| Path | What it is |
+|---|---|
+| `src/roonevis/` | The app: audio, cutting, joining, storage and the background worker |
+| `src/roonevis/engines/` | The local and online engines, and the pretend ones |
+| `src/roonevis/panel/` | The window, in plain HTML, CSS and JavaScript |
+| `tests/` | The tests |
+| `bench/` | A simulation that tries to break the joining rule |
+
+## Licence
+
+The code is under the MIT licence, see [LICENSE](LICENSE). The Vazirmatn font is included under the SIL Open Font License. The Shenava model is Apache-2.0 and is downloaded separately.
