@@ -173,9 +173,9 @@ def run(name: str, source: Path, prepared, tell: Callable[[dict], None] = lambda
     hear(sounds[-1])  # the first run is slower
     texts, took = [], 0.0
     for n, sound in enumerate(sounds):
-        began = time.monotonic()
+        began = time.perf_counter()  # on Windows, monotonic moves only every 16 ms
         texts.append(hear(sound))
-        took += time.monotonic() - began
+        took += time.perf_counter() - began
         tell({"n": n, "text": texts[-1]})
     out = result_file(name, source)
     out.parent.mkdir(parents=True, exist_ok=True)

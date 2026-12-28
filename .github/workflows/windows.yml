@@ -27,6 +27,8 @@ jobs:
         env:
           ROONEVIS_HOME: ${{ runner.temp }}\roonevis
         run: |
+          # The size of a small laptop, if this screen can do it
+          try { Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction Stop } catch { Write-Output "Screen size not changed: $_" }
           $app = Start-Process uv -ArgumentList 'run','roonevis','panel','--demo' -PassThru
           Start-Sleep 30
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
