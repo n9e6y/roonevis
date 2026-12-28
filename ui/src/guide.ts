@@ -28,13 +28,13 @@ const guideFa = (): GuideText => ({
   steps: [
     ["۱. فایل‌ها را بیندازید", "فایل‌های صوتی کلاس را به داخل پنجره بکشید."],
     ["۲. جایش را انتخاب کنید", "روی همین کامپیوتر یا آنلاین."],
-    ["۳. بخوانید و گوش کنید", "متن را بخوانید و جاهای نامطمئن را دوباره بشنوید."],
+    ["۳. بخوانید و درست کنید", "متن را بخوانید، جاهای نامطمئن را بشنوید و غلط‌ها را درست کنید."],
   ],
   recording: "فایل صوتی", textFile: "فایل متنی", lesson: "ریاضی، جلسهٔ ۱",
   files: [
     "نام متن همان نام فایل صوتی است. اگر آن نام گرفته شده باشد، یک شماره هم می‌گیرد.",
-    "متنی که خودتان ویرایش کرده‌اید هیچ‌وقت بازنویسی نمی‌شود.",
-    "برداشتن از فهرست هیچ فایلی را پاک نمی‌کند.",
+    "در «خواندن» می‌توانید متن را ویرایش کنید و آن را به‌صورت Word یا PDF هم ذخیره کنید.",
+    "فایلی که بیرون از برنامه عوض کرده‌اید هیچ‌وقت بازنویسی نمی‌شود، و برداشتن از فهرست فایلی را پاک نمی‌کند.",
   ],
   compared: "مقایسه",
   where: [
@@ -71,13 +71,13 @@ const guideEn = (): GuideText => ({
   steps: [
     ["1. Drop the files", "Drag your class recordings into the window."],
     ["2. Choose where", "On this computer, or online."],
-    ["3. Read and listen", "Read the text and listen again to the doubtful places."],
+    ["3. Read and correct", "Read the text, listen to the doubtful places and correct the mistakes."],
   ],
   recording: "Recording", textFile: "Text file", lesson: "ریاضی، جلسهٔ ۱",
   files: [
     "The text has the same name as the recording. If that name is taken, it also gets a number.",
-    "A text you have edited yourself is never overwritten.",
-    "Removing something from the list deletes no file.",
+    "In “Read” you can edit a text, and also save it as Word or PDF.",
+    "A file you changed outside the app is never overwritten, and removing something from the list deletes no file.",
   ],
   compared: "Compared",
   where: [
@@ -124,7 +124,7 @@ function guideBody(g: GuideText): Child[] {
     case "files": {
       const lesson = (kind: string) => el("div", {}, el("bdi", { lang: "fa" }, g.lesson), el("span", { class: "soft" }, kind));
       return [
-        el("div", { class: "row" }, path(state?.folder ?? ""), link(w.openFolder, openFolder), link(w.change, () => act(() => api().choose_folder()))),
+        el("div", { class: "row" }, path(state?.folder ?? ""), link(w.openFolder, openFolder), link(w.change, chooseFolder)),
         scene([["wave", waves(4, 500, 440, 34, 0, 0.4)], ["word thick", writing(4, 500, 4.5, 170, 0.55, 1).plain]]),
         el("div", { class: "pair" }, lesson(g.recording), lesson(g.textFile)), facts(g.files)];
     }

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import audio, checks, cutting, engines, joining, output, system, tuning
 from .audio import AudioError, Stopped
-from .engines import EngineError
+from .engines import EngineError, shenava
 from .model import from_rows
 from .store import Store
 
@@ -37,7 +37,7 @@ class Worker:
     def __init__(self, folder: Path, demo: bool = False, make=engines.make, sleep=time.sleep):
         self.folder, self.demo, self.make, self.sleep = folder, demo, make, sleep
         self.store = Store(folder)
-        self.tuning = tuning.load(folder)
+        self.tuning = shenava.chosen(self.store, tuning.load(folder))
         self.temporary = folder / "temporary"
         self.temporary.mkdir(exist_ok=True)
         self.ready: dict[str, object] = {}
@@ -243,7 +243,7 @@ class Worker:
         folder = Path(self.store.get("text_folder") or system.documents_folder() / "رونویس")
         ours = (file["text_path"], file["text_digest"]) if file["text_path"] else None
         try:
-            path, digest = output.write(output.as_text(words, self.tuning), folder, file["name"], ours)
+            path, digest = output.write(output.as_text(output.paragraphs(words, self.tuning)).encode(), folder, file["name"], ours)
         except OSError as error:
             if error.errno == errno.ENOSPC:
                 raise

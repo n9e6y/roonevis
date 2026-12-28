@@ -142,14 +142,17 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 /* Reading */
 .reading { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 380px; }
 .reading > section { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.reading .head { flex: none; padding-block: 20px 14px; display: flex; align-items: center; gap: 28px; }
-.reading h1 { flex: 1; min-width: 0; font-size: 42px; font-weight: 100; line-height: 1.35; max-height: 2.7em; overflow: hidden; overflow-wrap: anywhere; }
+.reading .head { flex: none; padding-block: 16px 12px; display: flex; flex-direction: column; gap: 4px; }
+.reading h1 { min-width: 0; font-size: 42px; font-weight: 100; line-height: 1.35; max-height: 2.7em; overflow: hidden; overflow-wrap: anywhere; }
 .reading .head .text { min-height: 44px; }
 .page { position: relative; flex: 1; min-height: 0; overflow-y: auto; outline-offset: -3px; padding: 10px var(--gutter) 60px; }
 .sheet { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .part { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 16px; align-items: start; }
 .part button { min-height: 44px; color: var(--blue); text-align: start; }
 .part p { font-size: 20px; font-weight: 400; line-height: 2.15; overflow-wrap: anywhere; }
+.part textarea { display: block; width: 100%; margin: 0; padding: 0 12px; border: 0; border-inline-start: 2px solid var(--hair); border-radius: 0; resize: none; overflow: hidden; background: transparent; color: inherit; font: 400 20px / 2.15 var(--font); }
+.part textarea:focus { outline: 0; border-color: var(--blue); }
+.part textarea::selection { background: var(--doubt); }
 .doubt { color: var(--ink); text-decoration: none; background: var(--doubt); border-bottom: 1.5px dashed var(--blue); padding: 2px 9px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .doubt .icon { display: inline-block; vertical-align: -2px; margin-inline-start: 7px; }
 .doubt.now { outline: 1.5px solid var(--blue); outline-offset: 1px; }
@@ -182,6 +185,9 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .settings .path { align-self: flex-start; max-width: 100%; font-size: 28px; font-weight: 200; line-height: 1.5; }
 .settings .thin { font-size: 26px; font-weight: 200; }
 .settings .time { --big: 92px; }
+.models { gap: 4px 26px; }
+.models .pick { min-height: 44px; font-size: 19px; cursor: pointer; }
+.models .pick:has(:disabled) { cursor: default; color: var(--soft); }
 .settings #key { width: 100%; max-width: 460px; min-height: 52px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); font-size: 19px; }
 .settings #cap { max-width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: transparent; font-size: var(--big); font-weight: 100; line-height: 1.05; text-align: center; }
 .spent { max-width: 460px; }

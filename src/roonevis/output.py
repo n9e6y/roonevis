@@ -1,4 +1,4 @@
-"""Paragraphs and text files."""
+"""Paragraphs and her files."""
 
 import hashlib
 import os
@@ -22,31 +22,47 @@ def paragraphs(words: list[Word], tuning: Tuning) -> list[list[Word]]:
     return result
 
 
-def as_text(words: list[Word], tuning: Tuning) -> str:
-    parts = (" ".join(fix_letters(w.text) for w in p) for p in paragraphs(words, tuning))
-    return "\n\n".join(parts) + "\n"
+def breaks(words: list[Word], tuning: Tuning) -> list[int]:
+    """The positions where paragraphs begin."""
+    found, at = [], 0
+    for part in paragraphs(words, tuning):
+        found.append(at)
+        at += len(part)
+    return found
+
+
+def lines(parts: list[list[Word]]) -> list[str]:
+    """Each paragraph as she gets it, in every kind of file."""
+    return [" ".join(fix_letters(w.text) for w in p) for p in parts if p]
+
+
+def as_text(parts: list[list[Word]]) -> str:
+    return "\n\n".join(lines(parts)) + "\n"
 
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def write(text: str, folder: Path, stem: str, ours: tuple[str, str] | None = None) -> tuple[Path, str]:
+def write(data: bytes, folder: Path, stem: str, ours: tuple[str, str] | None = None, ending: str = ".txt") -> tuple[Path, str]:
     """Write a new file and return its path and fingerprint.
 
     `ours` is the path and fingerprint of what we wrote for this recording before. We replace that file only
     if she has not touched it. Any other existing file is left alone, and ours gets a number.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    data = text.encode("utf-8")
     target = None
     if ours:
         old = Path(ours[0])
-        if old.parent == folder and old.exists() and _digest(old.read_bytes()) == ours[1]:
-            target = old
+        if old.parent == folder and old.exists():
+            there = old.read_bytes()
+            if there == data:  # also after a crash between writing it and noting that we did
+                return old, _digest(data)
+            if _digest(there) == ours[1]:
+                target = old
     number = 1
     while target is None:
-        name = f"{stem}.txt" if number == 1 else f"{stem} ({number}).txt"
+        name = f"{stem}{ending}" if number == 1 else f"{stem} ({number}){ending}"
         if not (folder / name).exists():
             target = folder / name
         number += 1

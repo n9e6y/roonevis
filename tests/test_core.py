@@ -85,11 +85,11 @@ def test_repeats_are_marked_not_removed():
 
 
 def test_her_corrections_are_never_overwritten(tmp_path):
-    first, digest = output.write("متن\n", tmp_path, "درس")
-    again, _ = output.write("متن تازه\n", tmp_path, "درس", (str(first), digest))
+    first, digest = output.write("متن\n".encode(), tmp_path, "درس")
+    again, _ = output.write("متن تازه\n".encode(), tmp_path, "درس", (str(first), digest))
     assert again == first
     first.write_text("اصلاح او", encoding="utf-8")
-    other, _ = output.write("متن سوم\n", tmp_path, "درس", (str(first), digest))
+    other, _ = output.write("متن سوم\n".encode(), tmp_path, "درس", (str(first), digest))
     assert other != first and first.read_text(encoding="utf-8") == "اصلاح او"
 
 

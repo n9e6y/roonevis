@@ -1,0 +1,38 @@
+# Nobody here has a Windows computer, so GitHub lends one: it runs the tests and takes a picture of the real window.
+# No recording and no key is involved. The demo writes an invented lesson.
+name: Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12
+      - name: Tests
+        run: uv run pytest -q --durations=10
+      - name: Picture of the real window
+        if: always()
+        shell: pwsh
+        env:
+          ROONEVIS_HOME: ${{ runner.temp }}\roonevis
+        run: |
+          $app = Start-Process uv -ArgumentList 'run','roonevis','panel','--demo' -PassThru
+          Start-Sleep 30
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$PWD\window.png")
+          if ($app.HasExited) { throw "The app closed by itself" }
+          taskkill /T /F /PID $app.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: window.png

@@ -3,7 +3,8 @@
 // With a real sample (bench/sample.py) the names, lengths, texts, doubtful places and sound are those of your recordings.
 // Moments that need more recordings than you have show the same ones again, with a number.
 
-interface Window { real?: { name: string; seconds: number; marks: number; words: [string, number, number, number | null][]; paragraphs: Transcript["paragraphs"] }[] }
+declare function notice(text: string): void; // the panel's own, from app.ts
+interface Window { folder?: string; real?: { name: string; seconds: number; marks: number; words: [string, number, number, number | null][]; paragraphs: Transcript["paragraphs"] }[] }
 
 {
   const real = window.real ?? [];
@@ -30,9 +31,10 @@ interface Window { real?: { name: string; seconds: number; marks: number; words:
 
   const fresh = (): PanelState => ({
     version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
-    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false },
+    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "shenava-transducer",
+      models: [{ name: "shenava-transducer", megabytes: 136, here: true }, { name: "shenava", megabytes: 459, here: false }] },
     online: { ready: true, speed: 40, price: 0.2, cap: 10, spent: 1.35 },
-    folder: "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
+    folder: window.folder ?? "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
   });
 
   const moments: Record<string, () => Partial<PanelState>> = {
@@ -61,7 +63,7 @@ interface Window { real?: { name: string; seconds: number; marks: number; words:
     const { files, local } = now;
     if (local.download !== null) {
       local.download += 0.08;
-      if (local.download >= 1) Object.assign(local, { download: null, ready: true, speed: 30 });
+      if (local.download >= 1) { Object.assign(local, { download: null, ready: true, speed: 30 }); local.models.find((m) => m.name === local.model)!.here = true; }
     }
     if (!now.running || now.hold) return;
     let busy = files.find((f) => f.state === "writing");
@@ -87,17 +89,26 @@ interface Window { real?: { name: string; seconds: number; marks: number; words:
     return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
   }
 
+  // What she typed replaces the paragraph, without its doubtful places. The real rules are in editing.py.
+  const edits = new Map<number, Map<number, string>>();
   function transcript(id: number): Transcript {
+    const text = heard(id), mine = edits.get(id);
+    return { ...text, edited: !!mine?.size, paragraphs: text.paragraphs.flatMap((p): Transcript["paragraphs"] => {
+      const typed = mine?.get(p.of!);
+      return typed === undefined ? [p] : typed.split("\n").filter((t, i) => t.trim() || !i).map((t) => ({ ...p, runs: t.trim() ? [{ text: t.trim(), at: null, reason: null }] : [] }));
+    }) };
+  }
+  function heard(id: number): Transcript {
     const file = now.files.find((f) => f.id === id)!;
-    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs, sound: `/sound/${(id - 1) % real.length}`, text_exists: true };
+    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true };
     const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
     const paragraphs = Array.from({ length: 17 }, (_, p) => {
       const start = (p * file.seconds) / 17, words = Array.from({ length: 58 }, (_, i) => SAID[(p * 9 + i) % SAID.length]);
       const reason = reasons[p % 5], cut = 12 + ((p * 7) % 30), at = start + cut * 0.45;
       const doubtful = reason === "unwritten" ? "" : words.splice(cut, reason === "seam" ? 3 : 1).join(" ");
-      return { start, runs: [{ text: words.slice(0, cut).join(" "), at: null, reason: null }, { text: doubtful, at, reason }, { text: words.slice(cut).join(" "), at: null, reason: null }] };
+      return { of: p, start, runs: [{ text: words.slice(0, cut).join(" "), at: null, reason: null }, { text: doubtful, at, reason }, { text: words.slice(cut).join(" "), at: null, reason: null }] };
     });
-    return { id, name: file.name, seconds: file.seconds, paragraphs, sound: silence(file.seconds), text_exists: true };
+    return { id, name: file.name, seconds: file.seconds, paragraphs, edited: false, behind: false, sound: silence(file.seconds), text_exists: true };
   }
 
   const begin = (engine: Engine) => {
@@ -105,6 +116,8 @@ interface Window { real?: { name: string; seconds: number; marks: number; words:
     now.hold = null;
     now.running = true;
   };
+  // The preview touches no files, and must not let anyone look for one. After the panel's own message, this one stays.
+  const onlyHere = (what: string) => { setTimeout(() => notice(`Preview only: ${what}. The real window does it: uv run roonevis panel`), 50); };
   window.pywebview = { api: {
     state: async () => structuredClone(now),
     set_language: async (language) => { now.language = language; localStorage.setItem("language", language); },
@@ -119,11 +132,32 @@ interface Window { real?: { name: string; seconds: number; marks: number; words:
     pause: async () => { now.running = false; for (const f of now.files) if (f.state === "writing") f.state = "waiting"; },
     settle: async (id, engine) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine }); now.running = true; },
     transcript: async (id) => transcript(id),
+    edit: async (id, of, text) => {
+      if (!edits.has(id)) edits.set(id, new Map());
+      edits.get(id)!.set(of, text);
+      return { text: transcript(id), other: null };
+    },
+    typing: async () => {},
+    restore: async (id) => { edits.delete(id); return { text: transcript(id), other: null }; },
+    export: async (id, kind) => {
+      const name = `${now.files.find((f) => f.id === id)!.name}.${kind}`;
+      onlyHere(`no file was made (${name})`);
+      return { name };
+    },
     playable: async () => null,
-    open_text: async () => true,
-    show_text: async () => true,
-    open_folder: async () => true,
-    choose_folder: async () => { now.folder = "D:\\کلاس\\متن‌ها"; },
+    open_text: async () => { onlyHere("no file was opened"); return true; },
+    show_text: async () => { onlyHere("no folder was opened"); return true; },
+    open_folder: async () => { onlyHere("no folder was opened"); return true; },
+    choose_folder: async () => { // a browser can't open the real question, so type a folder here
+      now.folder = prompt("Preview only. The real window opens the folder chooser of your computer.", now.folder) || now.folder;
+      return true;
+    },
+    choose_model: async (name) => {
+      if (now.running) return false;
+      now.local.model = name;
+      now.local.ready = now.local.models.find((m) => m.name === name)!.here;
+      return true;
+    },
     set_cap: async (dollars) => { now.online.cap = dollars; },
     save_key: async (key) => (now.online.ready = !!key.trim()),
     forget_key: async () => { now.online.ready = false; },

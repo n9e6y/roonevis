@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer } from "node:http";
+import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,7 +44,7 @@ createServer(async (request, reply) => {
       const page = await readFile(join(web, "index.html"), "utf8");
       const real = (await sample()).map(({ path, ...rest }) => rest);
       return send(200, "text/html", page.replace('<script src="words.js">',
-        () => `<script>window.real = ${inPage(real)}</script>\n<script src="/pretend.js"></script>\n<script src="words.js">`));
+        () => `<script>window.real = ${inPage(real)}${process.env.INVENTED ? "" : `; window.folder = ${inPage(join(homedir(), "Documents", "رونویس"))}`}</script>\n<script src="/pretend.js"></script>\n<script src="words.js">`));
     }
     if (path.startsWith("/sound/")) return await sound((await sample())[Number(path.slice(7))].path, request, reply);
     const file = path === "/pretend.js" ? join(here, "build/preview/pretend.js") : join(web, path);

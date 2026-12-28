@@ -1,13 +1,15 @@
 """Shenava Koochik, a 114M-parameter Persian model, through sherpa-onnx. Apache-2.0.
 
 It comes with two decoders. The app uses the transducer: on a real lesson it dropped fewer words than CTC, and its word
-times were closer to the sound (`docs/03-engines.md`). CTC stays available through `local_model` in tuning.json.
+times were closer to the sound (`docs/03-engines.md`). CTC can be picked in the settings, or with `local_model` in
+tuning.json.
 
 Each file says itself how its input must be normalised (`normalize_type`): the CTC one leaves it empty on purpose, the
 transducer asks for "per_feature". Don't change either. The wrong one produces garbage.
 """
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +35,12 @@ MODELS = {
          "model.onnx": (458819249, "6a564b5541920ce1c37bbc91d22e4b3a6838648b9b327eb88997e8db1f90950d")}),
 }
 TOKEN_SECONDS = 0.08
+
+
+def chosen(store, tuning: Tuning) -> Tuning:
+    """What was picked in the settings wins over tuning.json."""
+    name = store.get("local_model")
+    return replace(tuning, local_model=name) if name in MODELS else tuning
 
 
 def package(name: str) -> Package:

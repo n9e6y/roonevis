@@ -11,7 +11,7 @@ let view: View = "list";
 let choice: Engine = "local"; // always starts here: sending sound out must be her decision
 let capTyped: string | null = null; // the limit she typed but didn't save yet
 let lastPlace = ""; // the lines of the last choice, so they can move to the new one
-let reading: (Transcript & { spot: number }) | null = null;
+let reading: (Transcript & { spot: number; editing: boolean }) | null = null;
 let drawn = ""; // what is on screen now, so that we redraw only when something changed
 
 // Do something, then show the new state at once instead of waiting for the next second.
@@ -63,6 +63,7 @@ window.added = (answer) => {
   refresh(true);
 };
 const chooseFiles = () => act(async () => window.added(await api().choose_files()));
+const chooseFolder = () => act(async () => { if (!(await api().choose_folder())) notice(say().folderClosed); });
 const openFolder = () => act(async () => { if (!(await api().open_folder())) notice(say().noFolderYet); });
 
 // Estimates
@@ -324,9 +325,12 @@ let wanted: number | undefined; // where she asked to listen, also before the so
 let triedCopy = false;
 
 async function read(id: number): Promise<void> {
+  await saveEdits();
   const text = await api().transcript(id);
   if (!text) return;
-  reading = { ...text, spot: -1 };
+  if (!waiting(id)) forgetTyped(id);
+  if (text.behind) notice(say().editKept);
+  reading = { ...text, spot: -1, editing: false };
   triedCopy = false;
   wanted = undefined;
   sound.src = text.sound ?? "";
@@ -352,12 +356,159 @@ function playFrom(seconds: number): void {
   sound.play().catch(() => {});
 }
 
+// Correcting. What she types is saved after a short pause, paragraph by paragraph, and once more when she leaves.
+interface Typed { id: number; of: number; text: string }
+const typed = new Map<string, Typed>(); // the latest of every paragraph since she began, so that a redraw can't lose it
+const unsaved = new Map<string, Typed>();
+let saveTimer: number | undefined;
+let typingSince = 0;
+let saving: Promise<void> = Promise.resolve(); // one at a time, or an older text could arrive last
+let afterSave = () => {};
+const keyOf = (id: number, of: number) => `${id}/${of}`;
+const waiting = (id: number) => [...unsaved.values()].some((t) => t.id === id);
+
+function type(id: number, of: number, text: string): void {
+  if (!unsaved.size) { typingSince = Date.now(); api().typing(true); } // closing the window waits for it
+  typed.set(keyOf(id, of), { id, of, text });
+  unsaved.set(keyOf(id, of), { id, of, text });
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(saveEdits, Date.now() - typingSince > 3000 ? 0 : 800); // also when she never pauses
+}
+
+function saveEdits(): Promise<void> {
+  clearTimeout(saveTimer);
+  const changes = [...unsaved];
+  unsaved.clear();
+  if (!changes.length) return saving;
+  return (saving = saving.then(async () => {
+    for (const [key, change] of changes) {
+      try {
+        const kept = await api().edit(change.id, change.of, change.text);
+        if (kept.text.behind) notice(say().editKept);
+        if (kept.other) notice(say().otherFile(kept.other));
+        if (reading?.id === change.id) { Object.assign(reading, kept.text); afterSave(); }
+      } catch (error) {
+        console.error(error);
+        notice(say().editNotKept);
+        if (typed.get(key) !== undefined && typed.get(key)!.text === change.text && !unsaved.has(key)) unsaved.set(key, change); // never an older text
+      }
+    }
+    if (!unsaved.size) await api().typing(false);
+    else { clearTimeout(saveTimer); saveTimer = window.setTimeout(saveEdits, 3000); }
+  }));
+}
+
+function forgetTyped(id: number): void {
+  for (const list of [typed, unsaved]) for (const [key, t] of list) if (t.id === id) list.delete(key);
+}
+
+async function finishEditing(): Promise<void> {
+  const id = reading!.id;
+  await saveEdits();
+  if (reading?.id !== id || waiting(id)) return;
+  if (reading.behind) { // asking for the text also tries to write the file again
+    Object.assign(reading, await api().transcript(id));
+    if (reading?.id !== id) return;
+    if (reading.behind) return notice(say().editKept);
+    notice("");
+  }
+  forgetTyped(id);
+  reading.editing = false;
+  draw();
+}
+
+async function undoEdits(): Promise<void> {
+  const w = say(), id = reading!.id;
+  if (!(await ask(w.undoTitle, [], w.undoText, w.undoYes, w.undoNo))) return;
+  forgetTyped(id);
+  await saving;
+  await act(async () => {
+    const kept = await api().restore(id);
+    if (!unsaved.size) await api().typing(false);
+    if (kept.text.behind) notice(w.editKept);
+    if (kept.other) notice(w.otherFile(kept.other));
+    if (reading?.id !== id) return;
+    reading = { ...kept.text, spot: -1, editing: false };
+    drawn = "";
+  });
+}
+
+let making = false;
+async function saveAs(kind: FileKind): Promise<void> {
+  if (making) return;
+  making = true;
+  const w = say();
+  notice(w.making);
+  try {
+    const { name, error } = await api().export(reading!.id, kind);
+    notice(name ? w.made(name) : error === "no_browser" ? w.noBrowser : w.notMade);
+  } catch (error) {
+    console.error(error);
+    notice(w.notMade);
+  } finally {
+    making = false;
+  }
+}
+
+// Each paragraph as one text to type in, and where in it the doubtful places are.
+interface Block { of: number; start: number; text: string; doubts: { at: number; from: number; to: number }[] }
+function blocksOf(text: Transcript): Block[] {
+  const blocks: Block[] = [];
+  for (const p of text.paragraphs) {
+    if (p.of === null) continue;
+    let block = blocks.at(-1);
+    if (block?.of === p.of) block.text += "\n";
+    else blocks.push((block = { of: p.of, start: p.start, text: "", doubts: [] }));
+    for (const r of p.runs) {
+      if (r.text && block.text && !block.text.endsWith("\n")) block.text += " ";
+      const from = block.text.length;
+      block.text += r.text;
+      if (r.at !== null) block.doubts.push({ at: r.at, from, to: block.text.length });
+    }
+  }
+  return blocks;
+}
+
 function readScreen(): Child[] {
-  const w = say(), text = reading!;
-  const doubts: { node: HTMLElement; tick: HTMLElement; at: number }[] = [];
+  const w = say(), text = reading!, editing = text.editing;
+  let doubts: { node?: HTMLElement; tick: HTMLElement; at: number; reach: () => void }[] = [];
   const place = (at: number) => `${Math.max(0, Math.min(100, (at / text.seconds) * 100))}%`;
-  const parts = text.paragraphs.map((p) => el("div", { class: "part" },
-    el("button", { type: "button", "aria-label": w.playFrom(clock(p.start)), onclick: () => playFrom(p.start) }, clock(p.start)),
+  const tickAt = (at: number) => el("b", { style: `top:${place(at)}` });
+  const clockAt = (start: number) => el("button", { type: "button", "aria-label": w.playFrom(clock(start)), onclick: () => playFrom(start) }, clock(start));
+
+  const boxes = new Map<number, HTMLTextAreaElement>();
+  const grow = (box: HTMLTextAreaElement) => { box.style.height = "0"; box.style.height = `${box.scrollHeight}px`; };
+  const page = el("div", { class: "page", tabIndex: editing ? -1 : 0, role: "group", "aria-label": w.text });
+  const track = el("div", { class: "track" });
+  function layDoubts(): void { // while editing: again after each save, because she may have dealt with one
+    const now = doubts[text.spot]?.at ?? -1;
+    for (const d of doubts) d.tick.remove();
+    doubts = blocksOf(text).flatMap((block) => block.doubts.map(({ at, from, to }) => ({ at, tick: tickAt(at), reach: () => {
+      const box = boxes.get(block.of)!;
+      box.focus({ preventScroll: true });
+      const word = block.text.slice(from, to);
+      let start = from;
+      if (box.value !== block.text && word) { // she typed since: the same words, as near as possible, or nothing
+        const found = [...box.value.matchAll(new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))].map((m) => m.index);
+        start = found.sort((a, b) => Math.abs(a - from) - Math.abs(b - from))[0] ?? -1;
+      }
+      if (start < 0) box.setSelectionRange(from, from);
+      else box.setSelectionRange(start, start + word.length);
+      page.scrollTop = box.parentElement!.offsetTop + box.offsetHeight * (from / Math.max(1, box.value.length)) - page.clientHeight / 2;
+    } })));
+    text.spot = doubts.findLastIndex((d) => d.at <= now);
+    track.append(...doubts.map((d) => d.tick));
+    showKeys();
+  }
+  const blocks = () => blocksOf(text).map((block) => {
+    const box = el("textarea", { value: typed.get(keyOf(text.id, block.of))?.text ?? block.text, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
+      oninput: () => { grow(box); type(text.id, block.of, box.value); }, onblur: () => saveEdits() });
+    boxes.set(block.of, box);
+    return el("div", { class: "part" }, clockAt(block.start), box);
+  });
+
+  const parts = editing ? blocks() : text.paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" },
+    clockAt(p.start),
     el("p", { lang: "fa", dir: "rtl" }, p.runs.map((r, i): Child => {
       const space = i ? " " : "";
       if (r.at === null) return space + r.text;
@@ -365,7 +516,7 @@ function readScreen(): Child[] {
       // A link, because a button can't wrap over two lines.
       const node = el("a", { href: "#", role: "button", class: "doubt", title: `${w.doubt[r.reason!]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`, onclick: (e: Event) => { e.preventDefault(); show(index); } },
         r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason!]}]`), "\u2060", doubtSign());
-      doubts.push({ node, tick: el("b", { style: `top:${place(r.at)}` }), at: r.at });
+      doubts.push({ node, tick: tickAt(r.at), at: r.at, reach: () => node.scrollIntoView({ block: "center" }) });
       return [space, node];
     }))));
 
@@ -377,7 +528,7 @@ function readScreen(): Child[] {
     text.spot = (index + doubts.length) % doubts.length;
     mark(true);
     counter.textContent = `${whole(text.spot + 1)} / ${whole(doubts.length)}`;
-    doubts[text.spot].node.scrollIntoView({ block: "center" });
+    doubts[text.spot].reach();
     if (listen) playFrom(doubts[text.spot].at - 2);
   }
 
@@ -405,27 +556,54 @@ function readScreen(): Child[] {
   showTime();
   showPlay();
 
-  if (text.spot >= 0) requestAnimationFrame(() => show(text.spot, false)); // after changing the language
+  const keys = el("div", { class: "keys" });
+  function showKeys(): void {
+    counter.textContent = text.spot < 0 ? whole(doubts.length) : `${whole(text.spot + 1)} / ${whole(doubts.length)}`;
+    keys.replaceChildren(play, doubts.length
+      ? el("button", { type: "button", class: "next", onclick: () => show(text.spot + 1) }, el("span", {}, w.nextDoubt), counter)
+      : el("p", {}, w.noDoubts));
+  }
+  showKeys();
+  track.append(picture, ...doubts.map((d) => d.tick), handle, seek);
+
+  const undo = link(w.undoAll, undoEdits, "", { hidden: !text.edited });
+  afterSave = () => {};
+  if (editing) {
+    afterSave = () => { layDoubts(); undo.hidden = !text.edited; };
+    layDoubts();
+    requestAnimationFrame(() => boxes.forEach(grow)); // their height is known only on the page
+  }
+  if (text.spot >= 0) requestAnimationFrame(() => show(text.spot, false)); // after changing the language, or beginning to edit
+  page.append(el("div", { class: "sheet", dir: "rtl" }, parts));
   const file = (work: (id: number) => Promise<boolean>) => async () => { if (!(await work(text.id))) notice(w.textGone); };
   return [el("div", { class: "reading" },
     el("section", {},
       el("div", { class: "side head" }, el("h1", {}, el("bdi", {}, text.name)),
-        link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))),
-      el("div", { class: "page", tabIndex: 0, role: "group", "aria-label": w.text }, el("div", { class: "sheet", dir: "rtl" }, parts))),
+        el("div", { class: "row" }, editing ? [link(w.editDone, finishEditing), undo]
+          : [text.paragraphs.some((p) => p.of !== null) && link(w.edit, () => { text.editing = true; draw(); }),
+              link(w.asWord, () => saveAs("docx")), link(w.asPdf, () => saveAs("pdf")),
+              link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))])),
+      page),
     text.sound
       ? el("aside", { class: "player", "aria-label": w.play },
-          el("div", { class: "track" }, picture, doubts.map((d) => d.tick), handle, seek),
-          el("div", { class: "keys" }, play, doubts.length
-            ? el("button", { type: "button", class: "next", onclick: () => show(text.spot + 1) }, el("span", {}, w.nextDoubt), counter)
-            : el("p", {}, w.noDoubts)))
+          track, keys)
       : el("aside", { class: "player" }, el("p", {}, w.soundMoved)))];
 }
 
 // Settings
 function settingsScreen(): Child[] {
-  const { local, online, folder, version, running } = state!, w = say();
+  const { local, online, folder, version, running, stopping } = state!, w = say();
   const section = (title: string, ...items: Child[]) => el("section", { class: "side" }, el("h2", {}, title), items);
   const { download, download_failed } = local;
+  const models = el("div", { class: "row models", role: "radiogroup", "aria-label": w.speed }, local.models.map((m) =>
+    el("label", { class: "pick" }, el("input", { type: "radio", name: "model", checked: m.name === local.model, "data-key": `model-${m.name}`,
+      disabled: running || stopping || local.measuring || download !== null,
+      onchange: () => act(async () => {
+        const half = state!.files.filter((f) => started(f) && f.engine === "local").length;
+        if ((!half || await ask(w.modelTitle, [], w.modelText(half), w.modelYes, w.modelNo)) && !(await api().choose_model(m.name))) notice(w.notNow);
+        drawn = "";
+      }) }),
+      m.here ? w.models[m.name] : `${w.models[m.name]}${lang === "fa" ? "،" : ","} ${w.megabytes(m.megabytes)}`)));
 
   const keyBox = el("input", { type: "password", id: "key", autocomplete: "off", dir: "ltr", "data-key": "key" });
   const saveKey = () => act(async () => { if (!(await api().save_key(keyBox.value))) notice(w.keyNotSaved); });
@@ -448,13 +626,13 @@ function settingsScreen(): Child[] {
   for (const box of [keyBox, capBox]) box.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
 
   return [el("div", { class: "settings", "data-scroll": "settings" },
-    section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, () => act(() => api().choose_folder())))),
+    section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, chooseFolder))),
     section(w.speed, local.ready
       ? [local.measuring ? el("div", { class: "time words" }, w.measuring) : local.speed ? time(3600 / local.speed, w.perHour, "div") : el("p", {}, w.noSpeed),
-          el("div", {}, link(w.measureAgain, () => act(() => api().measure()), "", { disabled: local.measuring || running }))]
+          el("div", { class: "row" }, models, link(w.measureAgain, () => act(() => api().measure()), "last", { disabled: local.measuring || running }))]
       : download !== null
-        ? [el("p", {}, w.language.loading), el("p", {}, w.language.part(download)), el("div", {}, link(w.language.stop, () => act(() => api().stop_model())))]
-        : [el("p", {}, download_failed ? w.language.nextFailed : w.language.what), el("div", {}, link(w.language.download, () => act(() => api().get_model())))]),
+        ? [el("p", {}, w.language.loading), el("p", {}, w.language.part(download)), models, el("div", {}, link(w.language.stop, () => act(() => api().stop_model())))]
+        : [el("p", {}, download_failed ? w.language.nextFailed : w.language.what), models, el("div", {}, link(w.language.download, () => act(() => api().get_model())))]),
     section(w.key, online.ready
       ? [el("p", { class: "thin" }, w.keySaved), el("p", {}, w.keyNote), el("div", {}, link(w.forgetKey, () => act(() => api().forget_key())))]
       : [el("label", { htmlFor: "key" }, w.keyLabel), keyBox, el("div", {}, link(w.saveKey, saveKey))]),
@@ -466,7 +644,7 @@ function settingsScreen(): Child[] {
 // Drawing
 function go(where: View): void {
   view = where;
-  if (where !== "read") { sound.pause(); reading = null; }
+  if (where !== "read") { sound.pause(); saveEdits(); reading = null; }
   if (where !== "settings") capTyped = null;
   drawn = "";
   draw();
@@ -497,7 +675,7 @@ function drawTop(): void {
 function draw(): void {
   if (!state) return;
   // The reading screen never changes by itself, and redrawing it would lose her place.
-  const key = view === "read" ? `read${reading!.id}${lang}` : JSON.stringify([view, choice, topic, lang, state]);
+  const key = view === "read" ? `read${reading!.id}${lang}${reading!.editing}` : JSON.stringify([view, choice, topic, lang, state]);
   if (key === drawn) return;
   // Don't take a field away while she is typing in it.
   if (view === "settings" && drawn && document.activeElement?.matches("#cap, #key")) return;

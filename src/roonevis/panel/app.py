@@ -2,6 +2,8 @@
 
 import json
 import logging
+import threading
+import time
 from pathlib import Path
 
 from .. import system
@@ -40,7 +42,29 @@ def open_panel(folder: Path, demo: bool = False) -> int:
         window.dom.document.events.drop += DOMEventHandler(dropped, True, True)
 
     window.events.loaded += connect_drop
-    window.events.closing += api._runner.pause
+    closing = False
+
+    def finish_typing() -> None:
+        nonlocal closing
+        window.run_js("saveEdits()")
+        until = time.monotonic() + 5
+        while api._typing and time.monotonic() < until:
+            time.sleep(0.05)
+        closing = True
+        window.destroy()
+
+    def before_closing() -> bool:
+        """False keeps the window open for a moment, until the last words she typed are saved."""
+        nonlocal closing
+        api._runner.pause()
+        if closing or not api._typing:
+            return True
+        if not saving.is_alive():
+            saving.start()
+        return False
+
+    saving = threading.Thread(target=finish_typing, daemon=True)
+    window.events.closing += before_closing
     webview.start()
     lock.release()  # she may open the window again while the worker finishes
     # Let the worker save its piece, or receive an answer that is already paid for.

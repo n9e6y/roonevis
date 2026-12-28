@@ -64,7 +64,8 @@ def panel(args) -> int:
         folder.mkdir(exist_ok=True)
 
         store = Store(folder)
-        store.set("text_folder", str(folder / "texts"))
+        if not store.get("text_folder"):
+            store.set("text_folder", str(folder / "texts"))
         if sample and not store.files() and Path(sample["path"]).exists():
             store.add(Path(sample["path"]), sample["seconds"])
         store.close()
@@ -98,14 +99,17 @@ def get_model(args) -> int:
     """Without a name: the model the app uses. The others are only for comparing, or for `local_model` in tuning.json."""
     from . import tuning
     from .engines import shenava
+    from .store import Store
 
     folder = system.data_folder()
-    used = tuning.load(folder).local_model
+    store = Store(folder)
+    used = shenava.chosen(store, tuning.load(folder)).local_model
+    store.close()
     if args.list:
         for name, package in shenava.MODELS.items():
             here = "downloaded" if package.installed(folder / "models" / name) else ""
             print(f"{'*' if name == used else ' '} {name:20} {package.size / 1e6:4.0f} MB  {here:11} {package.note}")
-        print("\n* is used. To change it, put {\"local_model\": \"...\"} in " + str(folder / "tuning.json"))
+        print("\n* is used. Change it in the settings of the app.")
         return 0
     name = args.name or used
     if name not in shenava.MODELS:

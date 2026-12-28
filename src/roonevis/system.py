@@ -158,6 +158,29 @@ def show_in_folder(path: Path) -> None:
         open_file(path.parent)
 
 
+def no_console() -> dict:
+    """For a helper program: without it, a black window flashes up on Windows."""
+    return {"creationflags": 0x08000000} if WINDOWS else {}
+
+
+def browser() -> str | None:
+    """A browser that can print to PDF without a window. Edge comes with Windows 10 and 11."""
+    import shutil
+
+    given = os.environ.get("ROONEVIS_BROWSER")  # for tests
+    if given:
+        return given if Path(given).exists() else None
+    if WINDOWS:
+        roots = [os.environ[n] for n in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if n in os.environ]
+        places = [Path(root) / app for app in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe")
+                  for root in roots]
+    elif sys.platform == "darwin":
+        places = [Path(f"/Applications/{app}.app/Contents/MacOS/{app}") for app in ("Microsoft Edge", "Google Chrome", "Chromium")]
+    else:
+        return next(filter(None, map(shutil.which, ("microsoft-edge", "google-chrome", "chromium"))), None)
+    return next((str(p) for p in places if p.exists()), None)
+
+
 def describe() -> dict[str, str]:
     """What the builder needs to know about a laptop. Nothing here is sent anywhere."""
     import platform

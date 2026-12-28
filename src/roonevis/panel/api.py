@@ -6,13 +6,15 @@ No method here changes a recording, and none sends anything anywhere except `sta
 
 import json
 import logging
+import os
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, audio, engines, output, system, tuning
+from .. import __version__, audio, editing, engines, export, output, system, tuning
 from ..audio import AudioError
 from ..engines import shenava
 from ..model import Mark, Word, from_rows
@@ -54,16 +56,23 @@ class Api:
         self._runner = Runner(self._store, demo)
         self._folder, self._demo = folder, demo
         self._window = None  # set by the app
-        self._tuning = tuning.load(folder)
-        self._package = shenava.package(self._tuning.local_model)
-        if self._store.get("speed_of") != self._tuning.local_model:  # the speed we know is another model's
-            self._store.set("speed", None)
-            self._store.set("speed_of", self._tuning.local_model)
+        self._use_model()
+        self._writing = threading.RLock()  # one change to her files at a time: every click has its own thread
+        self._typing = False
+        for id in self._store.behind():
+            self._catch_up(id)
         self._download: float | None = None
         self._download_failed = False
         self._download_unwanted = False
         self._measuring = False
         self._key: bool | None = None
+
+    def _use_model(self) -> None:
+        self._tuning = shenava.chosen(self._store, tuning.load(self._folder))
+        self._package = shenava.package(self._tuning.local_model)
+        if self._store.get("speed_of") != self._tuning.local_model:  # the speed we know is another model's
+            self._store.set("speed", None)
+            self._store.set("speed_of", self._tuning.local_model)
 
     # State
 
@@ -80,7 +89,10 @@ class Api:
             "running": store.get("running", False), "stopping": self._runner.alive() and not store.get("running"),
             "hold": store.get("hold"), "recent": self._recent(files), "battery": system.on_battery(),
             "local": {"ready": ready, "speed": speed, "measuring": self._measuring, "download": self._download,
-                      "download_failed": self._download_failed},
+                      "download_failed": self._download_failed, "model": self._tuning.local_model,
+                      "models": [{"name": name, "megabytes": round(package.size / 1e6),
+                                  "here": self._demo or package.installed(self._folder / "models" / name)}
+                                 for name, package in shenava.MODELS.items()]},
             "online": {"ready": self._demo or self._has_key(), "speed": store.get("online_speed", ONLINE_SPEED),
                        "price": 0.20, "cap": store.get("cap", 10.0), "spent": store.spent()},
             "folder": str(self._text_folder()), "home": str(self._folder),
@@ -173,30 +185,108 @@ class Api:
 
     # Reading
 
-    def transcript(self, id: int) -> dict | None:
+    def _edited(self, id: int) -> tuple[list[editing.Part], list[Mark], list[int], dict[int, str]] | None:
+        """The text with her corrections in it, the doubtful places that are left, and the corrections themselves."""
         result = self._store.result(id)
         if not result:
             return None
         words, marks = result
-        parts = output.paragraphs(words, self._tuning)
+        breaks, texts = self._store.edits(id) or (output.breaks(words, self._tuning), {})
+        return *editing.apply(words, marks, breaks, texts), breaks, texts
+
+    def transcript(self, id: int) -> dict | None:
+        self._catch_up(id)
+        return self._transcript(id)
+
+    def _transcript(self, id: int) -> dict | None:
+        found = self._edited(id)
+        if not found:
+            return None
+        parts, marks, _, texts = found
         shown, used = [], 0
-        for index, part in enumerate(parts):
-            until = parts[index + 1][0].start if index + 1 < len(parts) else float("inf")
+        for index, (of, start, part) in enumerate(parts):
+            until = parts[index + 1].start if index + 1 < len(parts) else float("inf")
             mine = []
             while used < len(marks) and marks[used].start < until:
                 mine.append(marks[used])
                 used += 1
             runs = pick_out(part, mine)
-            tail = [m for m in mine if m.start >= part[-1].end]
+            tail = [m for m in mine if not part or m.start >= part[-1].end]
             runs += [{"text": "", "at": m.start, "reason": m.reason} for m in tail]
-            shown.append({"start": part[0].start, "runs": runs})
+            shown.append({"of": of, "start": start, "runs": runs})
         if not parts:
-            shown = [{"start": m.start, "runs": [{"text": "", "at": m.start, "reason": m.reason}]} for m in marks]
+            shown = [{"of": None, "start": m.start, "runs": [{"text": "", "at": m.start, "reason": m.reason}]} for m in marks]
         file = self._store.file(id)
         source = Path(file["path"])
         return {"id": id, "name": file["name"], "seconds": file["duration"], "paragraphs": shown,
-                "sound": source.as_uri() if source.exists() else None,
+                "sound": source.as_uri() if source.exists() else None, "edited": bool(texts),
+                "behind": bool(file["behind"]),
                 "text_exists": Path(file["text_path"]).exists()}
+
+    def edit(self, id: int, of: int, text: str) -> dict:
+        """What she typed in one paragraph. Saved here first, then in her text file."""
+        with self._writing:
+            found = self._edited(id)
+            if not found or not 0 <= of < len(found[2]):
+                raise ValueError("nothing to edit")
+            _, _, breaks, texts = found
+            words, _ = self._store.result(id)
+            if editing.same(text, words[breaks[of] : [*breaks, len(words)][of + 1]]):
+                texts.pop(of, None)
+            else:
+                texts[of] = text
+            return self._keep(id, breaks, texts)
+
+    def restore(self, id: int) -> dict:
+        """Back to what the engine wrote."""
+        with self._writing:
+            return self._keep(id, self._edited(id)[2], {})
+
+    def _keep(self, id: int, breaks: list[int], texts: dict[int, str]) -> dict:
+        words, marks = self._store.result(id)
+        _, left = editing.apply(words, marks, breaks, texts)
+        self._store.save_edits(id, breaks, texts, len(left))
+        other = self._catch_up(id)
+        return {"text": self._transcript(id), "other": other}
+
+    def _catch_up(self, id: int) -> str | None:
+        """Bring her text file up to date. The new name, if she changed the old one in another program: that one stays."""
+        with self._writing:
+            file = self._store.file(id)
+            if not file["behind"]:
+                return None
+            before = Path(file["text_path"])
+            try:
+                path, digest = output.write(output.as_text([p.words for p in self._edited(id)[0]]).encode(), before.parent,
+                                            file["name"], (file["text_path"], file["text_digest"]))
+            except OSError as error:
+                log.warning("recording %d: the text file can't be written: %s", id, type(error).__name__)
+                return None
+            self._store.update(id, text_path=str(path), text_digest=digest, behind=0)
+            return path.name if path != before else None
+
+    def typing(self, on: bool) -> None:
+        """The page has words that are not saved yet. Closing the window waits for them."""
+        self._typing = bool(on)
+
+    def export(self, id: int, kind: str) -> dict:
+        """A Word or PDF copy beside the text file. Never over a copy that she changed herself."""
+        if kind not in export.KINDS:
+            raise ValueError(kind)
+        file = self._store.file(id)
+        try:
+            data = export.make(kind, file["name"], output.lines([p.words for p in self._edited(id)[0]]))
+            with self._writing:
+                path, digest = output.write(data, Path(file["text_path"]).parent, file["name"],
+                                            self._store.exported(id, kind), f".{kind}")
+                self._store.save_export(id, kind, path, digest)
+        except export.NoBrowser:
+            return {"error": "no_browser"}
+        except OSError as error:
+            log.warning("recording %d: no %s: %s", id, kind, type(error).__name__)
+            return {"error": "not_written"}
+        system.show_in_folder(path)
+        return {"name": path.name}
 
     def playable(self, id: int) -> str | None:
         """For formats the window can't play, make a small copy that it can."""
@@ -216,6 +306,7 @@ class Api:
         return self._with_text(id, system.show_in_folder)
 
     def _with_text(self, id: int, action) -> bool:
+        self._catch_up(id)
         path = Path(self._store.file(id)["text_path"])
         if not path.exists():
             return False
@@ -238,17 +329,49 @@ class Api:
             raise ValueError(language)
         self._store.set("language", language)
 
-    def choose_folder(self) -> None:
+    def choose_folder(self) -> bool:
+        """False if nothing can be written there. Better to hear it now than after an hour of work."""
         import webview
 
-        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
-        if chosen:
-            self._store.set("text_folder", str(chosen[0]))
+        now = self._text_folder()
+        start = next((str(p) for p in (now, *now.parents) if p.is_dir()), "")
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=start)
+        if not chosen:
+            return True
+        folder = Path(chosen if isinstance(chosen, str) else chosen[0])
+        test = folder / f".roonevis-{uuid.uuid4().hex}"
+        try:  # not `tempfile`: on Windows it tries again two billion times when a folder is closed
+            os.close(os.open(test, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            test.unlink()
+        except OSError:
+            return False
+        self._store.set("text_folder", str(folder))
+        self._solved("folder")
+        return True
+
+    def choose_model(self, name: str) -> bool:
+        """Another model for this computer. Not in the middle of work: the worker and our measuring use the current one."""
+        if name not in shenava.MODELS:
+            raise ValueError(name)
+        if self._store.get("running", False) or self._runner.alive() or self._measuring or self._download is not None:
+            return False
+        self._store.set("local_model", name)
+        self._download_failed = False
+        self._use_model()
+        return True
+
+    def _solved(self, *kinds: str) -> None:
+        """She fixed what the work was waiting for, so the message goes. Nothing starts by itself."""
+        hold = self._store.get("hold")
+        if hold and hold["kind"] in kinds and not self._store.get("running", False):
+            self._store.set("hold", None)
 
     def set_cap(self, dollars: float) -> None:
         dollars = float(dollars)
         if not 0 <= dollars <= 1000:
             raise ValueError("cap")
+        if dollars > self._store.get("cap", 10.0):
+            self._solved("cap")
         self._store.set("cap", dollars)
 
     def save_key(self, key: str) -> bool:
@@ -256,7 +379,10 @@ class Api:
             return False
         system.save_key("elevenlabs", key.strip())
         self._key = None
-        return self._has_key()
+        if not self._has_key():
+            return False
+        self._solved("no_key", "bad_key")
+        return True
 
     def forget_key(self) -> None:
         system.forget_key("elevenlabs")
@@ -268,7 +394,7 @@ class Api:
         if self._download is not None:
             return
         self._download, self._download_failed, self._download_unwanted = 0.0, False, False
-        folder = shenava.place(self._folder, self._tuning)
+        folder, package = shenava.place(self._folder, self._tuning), self._package
 
         def progress(part: float) -> None:
             if self._download_unwanted:
@@ -277,7 +403,7 @@ class Api:
 
         def work() -> None:
             try:
-                self._package.download(folder, progress)
+                package.download(folder, progress)
             except DownloadStopped:
                 for half in folder.glob("*.part"):
                     half.unlink(missing_ok=True)

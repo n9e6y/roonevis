@@ -20,13 +20,19 @@ CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
     duration REAL NOT NULL, engine TEXT NOT NULL DEFAULT 'local', state TEXT NOT NULL DEFAULT 'waiting',
     error TEXT, progress REAL NOT NULL DEFAULT 0,
-    text_path TEXT, text_digest TEXT, marks INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0);
+    text_path TEXT, text_digest TEXT, marks INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
+    behind INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pieces (
     file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, number INTEGER NOT NULL,
     start REAL NOT NULL, end REAL NOT NULL, words TEXT, engine TEXT, PRIMARY KEY (file, number));
 CREATE TABLE IF NOT EXISTS results (
     file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, engine TEXT NOT NULL,
     words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS edits (
+    file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, breaks TEXT NOT NULL, texts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS exports (
+    file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+    path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (file, kind));
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY, file INTEGER, name TEXT NOT NULL, service TEXT NOT NULL, dollars REAL NOT NULL,
     state TEXT NOT NULL, month TEXT NOT NULL, reply TEXT);
@@ -101,6 +107,8 @@ class Store:
         with self.db.together():  # made before 27 December 2026, when a piece didn't say who heard it
             if "engine" not in [c["name"] for c in self.db.execute("PRAGMA table_info(pieces)").fetchall()]:
                 self.db.execute("ALTER TABLE pieces ADD COLUMN engine TEXT")
+            if "behind" not in [c["name"] for c in self.db.execute("PRAGMA table_info(files)").fetchall()]:
+                self.db.execute("ALTER TABLE files ADD COLUMN behind INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self.db.close()
@@ -230,6 +238,33 @@ class Store:
         if not row:
             return None
         return from_rows(json.loads(row["words"])), [Mark(*m) for m in json.loads(row["marks"])]
+
+    # Her corrections. The engine's words stay in `results`.
+
+    def edits(self, id: int) -> tuple[list[int], dict[int, str]] | None:
+        """Where the engine's paragraphs begin, and what she typed instead of some of them."""
+        row = self.db.execute("SELECT * FROM edits WHERE file=?", (id,)).fetchone()
+        return (json.loads(row["breaks"]), {int(k): v for k, v in json.loads(row["texts"]).items()}) if row else None
+
+    def save_edits(self, id: int, breaks: list[int], texts: dict[int, str], marks: int) -> None:
+        with self.db.together():
+            if texts:
+                self.db.execute("INSERT OR REPLACE INTO edits VALUES (?, ?, ?)",
+                                (id, json.dumps(breaks), json.dumps(texts, ensure_ascii=False)))
+            else:
+                self.db.execute("DELETE FROM edits WHERE file=?", (id,))
+            # Until the text file has it too. A locked file or a crash must not leave an old text there unnoticed.
+            self.db.execute("UPDATE files SET marks=?, behind=1 WHERE id=?", (marks, id))
+
+    def behind(self) -> list[int]:
+        return [row["id"] for row in self.db.execute("SELECT id FROM files WHERE behind=1").fetchall()]
+
+    def exported(self, id: int, kind: str) -> tuple[str, str] | None:
+        row = self.db.execute("SELECT path, digest FROM exports WHERE file=? AND kind=?", (id, kind)).fetchone()
+        return (row["path"], row["digest"]) if row else None
+
+    def save_export(self, id: int, kind: str, path: Path, digest: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO exports VALUES (?, ?, ?, ?)", (id, kind, str(path), digest))
 
     # Money. Everything counts as spent unless we know that it was not.
 

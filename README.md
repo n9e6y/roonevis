@@ -9,7 +9,7 @@ Recordings are transcribed on your own computer. You can also choose an online s
 ## What it promises
 
 - **Nothing is left out silently.** Every second of a recording is heard. Passages that look doubtful are marked in yellow, and one click plays that moment.
-- **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک.
+- **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک. You can correct a text yourself in the app, go back to the first version at any time, and save it as Word or PDF. A PDF needs Edge or Chrome on the computer.
 - **Your recordings are only read.** They are never changed, moved or deleted.
 - **Stopping is safe.** Work is saved every few seconds, so after a crash or a power cut it continues where it was.
 - **Private by default.** Recordings leave your computer only if you choose online.
