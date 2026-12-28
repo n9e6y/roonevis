@@ -4,11 +4,11 @@ A desktop app that turns long Persian recordings, such as classroom lessons, int
 
 Recordings are transcribed on your own computer. You can also choose an online service, one run at a time.
 
-> **Early version (0.1).** The whole path works, from dropping in files to reading the text, and it is tested with synthetic recordings. It has not been measured on real classroom speech yet, and it has not been tested on Windows, its main target. There is no installer yet.
+> **Early version (0.1).** The whole path works, from dropping in files to reading the text, and it is tested with synthetic recordings. It has not been measured on real classroom speech yet, and on Windows, its main target, only the automatic tests have run. There is no installer yet.
 
 ## What it promises
 
-- **Nothing is left out silently.** Every second of a recording is heard. Passages that look doubtful are marked in yellow, and one click plays that moment.
+- **Nothing is left out silently.** Every second of a recording is heard. Passages that look doubtful are highlighted, and one click plays that moment.
 - **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک. You can correct a text yourself in the app, go back to the first version at any time, and save it as Word or PDF. A PDF needs Edge or Chrome on the computer.
 - **Your recordings are only read.** They are never changed, moved or deleted.
 - **Stopping is safe.** Work is saved every few seconds, so after a crash or a power cut it continues where it was.
