@@ -24,8 +24,9 @@ def open_panel(folder: Path, demo: bool = False) -> int:
         return 1
     start_logging(folder)
     api = Api(folder, demo)
-    window = webview.create_window("رونویس", (WEB / "index.html").as_uri(), js_api=api, width=1366, height=728,
-                                   min_size=(960, 600), background_color="#FFFFFF")
+    # Maximised, because Windows may place a smaller window partly off a small screen. The size is for when she undoes that.
+    window = webview.create_window("رونویس", (WEB / "index.html").as_uri(), js_api=api, maximized=True,
+                                   width=1180, height=620, min_size=(960, 600), background_color="#FFFFFF")
     api._window = window
 
     def dropped(event) -> None:
