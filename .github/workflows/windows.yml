@@ -7,17 +7,22 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
+  tests:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7.0.1 # older ones can't read this repository, its commit ids are SHA-256
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --python 3.12
-      - name: Tests
-        run: uv run pytest -q --durations=10
+      - run: uv run pytest -q --durations=10
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1 # older ones can't read this repository, its commit ids are SHA-256
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --python 3.12
       - name: Picture of the real window
-        if: always()
         shell: pwsh
         env:
           ROONEVIS_HOME: ${{ runner.temp }}\roonevis
@@ -31,7 +36,7 @@ jobs:
           $picture.Save("$PWD\window.png")
           if ($app.HasExited) { throw "The app closed by itself" }
           taskkill /T /F /PID $app.Id
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: window
