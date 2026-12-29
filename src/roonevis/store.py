@@ -196,19 +196,29 @@ class Store:
         waiting = self.db.execute("SELECT * FROM files WHERE state='waiting' AND hidden=0 ORDER BY id").fetchall()
         return next((file for file in waiting if only is None or file["id"] in only), None)
 
+    def rest(self) -> bool:
+        """Nothing is left, so work ends. Looked at and noted in one go: a click in between must not be forgotten."""
+        with self.db.together():
+            if self.next_waiting():
+                return False
+            self.set("running", False)
+            return True
+
     def claim(self, file: sqlite3.Row) -> bool:
         """Begin with a recording, unless she moved or removed it since the worker looked."""
         return self.db.execute("UPDATE files SET state='preparing', error=NULL WHERE id=? AND engine=? "
                                "AND state='waiting' AND hidden=0", (file["id"], file["engine"])).rowcount > 0
 
-    def choose_engine(self, engine: str) -> int:
-        """Move waiting recordings. One that is partly written stays where it started.
+    def choose_engine(self, engine: str, only: list[int] | None = None) -> int:
+        """Move waiting recordings, all or `only` these. One that is partly written stays where it started.
 
         One that was sent before, and whose answer never came, may already be paid for. It never goes online along
         with the others: it becomes "unknown" again, so that she is asked. Only `settle` sends it a second time.
         Of a recording sent in parts, every part counts by itself: the answers to the others settle nothing.
         """
         free = "state='waiting' AND hidden=0 AND id NOT IN (SELECT file FROM pieces WHERE words IS NOT NULL)"
+        if only is not None:
+            free += f" AND id IN ({','.join(str(int(id)) for id in only)})"
         if engine == "online":  # one that she has from there already, and is having written here now, stays here
             free += " AND NOT (engine='local' AND id IN (SELECT file FROM results))"
         with self.db.together():

@@ -77,10 +77,10 @@ class Worker:
             with system.awake():
                 while not self.stopping():
                     file = self.store.next_waiting()
-                    if file is None:
-                        self.store.set("running", False)
+                    if file:
+                        self.one(file)
+                    elif self.store.rest():
                         break
-                    self.one(file)
         except Stopped:
             pass
         finally:

@@ -9,6 +9,7 @@ import json
 import math
 import os
 import ssl
+import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -47,6 +48,25 @@ def _error(status: int, body: str) -> EngineError:
 
 def _letters(text: str) -> str:
     return "".join(filter(str.isalnum, text))
+
+
+def _said(text: str) -> int:
+    """How much of it was spoken: letters, digits, and signs like ٪ and +, but no commas."""
+    return sum(c.isalnum() or c in "%٪‰" or unicodedata.category(c) in ("Sm", "Sc") for c in text)
+
+
+def _as_written(words: list[Word], whole: list[str]) -> list[Word] | None:
+    """The words with the punctuation and signs of the text, if they are the same words. A service may leave those out."""
+    if [_letters(w.text) for w in words if _letters(w.text)] != [_letters(t) for t in whole if _letters(t)]:
+        return None
+    timed, written = iter([w for w in words if _letters(w.text)]), []
+    for text in whole:
+        if _letters(text):
+            written.append(replace(next(timed), text=text))
+        else:
+            at = written[-1].end if written else 0.0
+            written.append(Word(text, at, at))
+    return written
 
 
 class Scribe:
@@ -134,10 +154,10 @@ class Scribe:
         answer = json.loads(reply)
         items = [(i, (i.get("text") or i.get("word") or "").strip()) for i in answer.get("words") or []]
         whole = (answer.get("text") or "").split()
-        incomplete = len(_letters("".join(whole))) > sum(len(_letters(text)) for _, text in items)  # a missing comma is no word
-        if incomplete or any(i.get("start") is None or i.get("end") is None for i, text in items if text):
-            # The text is paid for, so every word of it counts, also without its time.
-            return [Word(text, 0.0, 0.0, timed=False) for text in whole or [t for _, t in items if t]]
+        # The text is paid for, so every word of it counts, also without its time.
+        untimed = [Word(text, 0.0, 0.0, timed=False) for text in whole or [t for _, t in items if t]]
+        if any(i.get("start") is None or i.get("end") is None for i, text in items if text):
+            return untimed
         words = []
         for item, text in items:
             if item.get("type", "word") != "word" or not text:
@@ -145,6 +165,8 @@ class Scribe:
             chance = item.get("logprob")
             confidence = item.get("confidence") if chance is None else round(math.exp(min(0.0, chance)), 3)
             words.append(Word(text, float(item["start"]), float(item["end"]), confidence))
-        if [_letters(w.text) for w in words] == [_letters(t) for t in whole]:  # a service may leave out the punctuation here
-            return [replace(w, text=t) for w, t in zip(words, whole)]
-        return words
+        if [w.text for w in words] == whole:
+            return words
+        if whole and words and (written := _as_written(words, whole)):
+            return written
+        return untimed if _said("".join(whole)) > sum(_said(text) for _, text in items) else words

@@ -349,6 +349,14 @@ def test_words_without_punctuation_keep_their_times_and_get_it_from_the_text():
     assert [(w.text, w.timed) for w in other] == [("سلام", True), ("بچه‌ها", True), ("خوبید", True)], "split in another way"
 
 
+def test_a_sign_that_was_spoken_is_never_lost():
+    read = lambda text, *words: [w.text for w in OpenRouter().read(json.dumps(
+        {"text": text, "words": [{"word": w, "start": i, "end": i + 1} for i, w in enumerate(words)]}))]
+    assert read("حدود ۵۰ ٪ بود.", "حدود", "۵۰", "بود") == ["حدود", "۵۰", "٪", "بود."]
+    assert read("دو + سه", "دو", "سه") == ["دو", "+", "سه"] and read("دو + سه", "دو", "+", "سه") == ["دو", "+", "سه"]
+    assert read("می رود ۵۰ ٪", "می‌رود", "۵۰") == ["می", "رود", "۵۰", "٪"], "split in another way: then the text itself"
+
+
 def test_the_app_knows_whose_key_it_is(tmp_path, monkeypatch):
     keys = {}
     monkeypatch.setattr(system, "save_key", keys.__setitem__)

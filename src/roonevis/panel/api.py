@@ -173,13 +173,16 @@ class Api:
 
     # Work
 
-    def start(self, engine: str) -> None:
-        """Move what is waiting to this engine and work. Choosing "online" here is her consent."""
+    def start(self, engine: str, only: list[int] | None = None) -> None:
+        """Move what is waiting to this engine and work. Choosing "online" here is her consent.
+
+        `only`: the ones she saw counted, while others are held back.
+        """
         if engine not in ("local", "online"):
             raise ValueError(engine)
-        self._store.choose_engine(engine)
+        self._store.choose_engine(engine, only)
         self._follow()
-        self._runner.start()
+        self._runner.start(only)
 
     def resume(self) -> None:
         """Go on with everything: the button says how many are sent. After a problem, only with what was going on."""

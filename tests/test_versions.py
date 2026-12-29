@@ -344,3 +344,31 @@ def test_a_late_change_is_refused_by_the_other_text(desk):
     assert api.restore(id, "local") is None
     assert desk.text == ["متن", "آنلاین", "است"] and desk.store.edits(id) is None and not desk.store.heard(id)
     assert api.edit(id, 0, "به‌موقع", "online")["text"]["edited"]
+
+
+@pytest.mark.parametrize("place", ["online", "local"])
+def test_the_rest_is_only_what_she_saw_counted(desk, place):
+    """One is held back while the work is about another. The button counts the one in line, and moves no other."""
+    api, held = desk.api, desk.another("held", 1)
+    listed = desk.another("listed", 3)
+    desk.store.update(listed, engine="local" if place == "online" else "online")
+    desk.store.set("only", [desk.id, listed])
+    desk.store.set("running", True)
+    api.start(place, [listed])
+    desk.work()
+    assert desk.store.place(listed) == place and desk.online.uploads == (place == "online")
+    assert (desk.store.file(held)["state"], desk.store.file(held)["engine"]) == ("waiting", "online")
+
+
+def test_a_click_just_as_the_work_ends_is_not_forgotten(desk, monkeypatch):
+    real, clicked = Store.next_waiting, []
+
+    def then_click(store):
+        found = real(store)
+        if found is None and not clicked:
+            clicked.append(desk.api.write_again(desk.id, "online"))
+        return found
+
+    monkeypatch.setattr(Store, "next_waiting", then_click)
+    assert desk.work() == "done" and clicked == [True]
+    assert desk.store.place(desk.id) == "online" and not desk.store.get("running")

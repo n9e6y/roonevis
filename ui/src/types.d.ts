@@ -65,7 +65,7 @@ interface PanelApi {
   remove(id: number): Promise<void>;
   retry(id: number): Promise<void>;
   clear_finished(): Promise<void>;
-  start(engine: Engine): Promise<void>;
+  start(engine: Engine, only: number[] | null): Promise<void>; // `only`: the ones on the button, while others are held back
   resume(): Promise<void>;
   pause(): Promise<void>;
   settle(id: number, engine: Engine): Promise<void>;

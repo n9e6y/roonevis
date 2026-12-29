@@ -158,7 +158,11 @@ function chooseScreen(files, waiting) {
     ];
 }
 // Sending is agreed to again each time, with the number on the button.
-const begin = (engine) => { choice = null; act(() => api().start(engine)); };
+const begin = (engine, which = []) => {
+    choice = null;
+    const only = state.files.some((f) => f.held) ? which.map((f) => f.id) : null; // she wasn't asked about those now
+    act(() => api().start(engine, only));
+};
 function workingScreen(files, left, busy) {
     const w = say(), { running, stopping, recent, battery } = state;
     const lead = busy ?? left.find(started) ?? left[0], paused = !running;
@@ -174,7 +178,7 @@ function workingScreen(files, left, busy) {
     const switchTo = async () => {
         if (other === "online" && !(await ask(w.askTitle(move.length), [upper(about(total(move, "online") ?? 0)), upper(dollars(cost(move)))], [w.askText(move.length, state.online.service), lead.engine === "local" ? w.askStays : ""].join(" ").trim(), w.askYes(move.length), w.askNo)))
             return;
-        begin(other);
+        begin(other, move);
     };
     const now = stopping ? w.saving : paused ? w.paused : busy ? w.nth(files.indexOf(busy) + 1, files.length) : w.starting;
     // The end of the last sentence is black, what came before it is grey.
@@ -221,7 +225,7 @@ function problemScreen(files, left, kind) {
     const keep = [w.keepText, () => act(() => Promise.all(second.map((f) => api().remove(f.id))))];
     const does = {
         retry: [p.retry ?? w.retry, () => act(() => api().resume())],
-        local: [w.writeRestHere, () => begin("local")],
+        local: [w.writeRestHere, () => begin("local", left)],
         settings: [p.settings ?? w.toSettings, () => go("settings")],
     };
     const out = WAYS_OUT[kind] ?? ["retry"];
