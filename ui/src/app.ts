@@ -901,7 +901,7 @@ function drawTop(): void {
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
   document.title = w.name;
-  $("name").textContent = w.name;
+  $<HTMLImageElement>("logo").alt = w.name; // the bar shows only the logo
   $("places").setAttribute("aria-label", w.sections);
   $("demo").textContent = w.demo;
   $("demo").hidden = !state!.demo;

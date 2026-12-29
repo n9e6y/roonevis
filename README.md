@@ -1,3 +1,5 @@
+<img src="src/roonevis/panel/web/logo.svg" width="72" alt="">
+
 # Roonevis (رونویس)
 
 A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the whole window is in Persian, and one setup file prepares everything.

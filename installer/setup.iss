@@ -22,6 +22,7 @@ DisableProgramGroupPage=yes
 ShowLanguageDialog=no
 ExtraDiskSpaceRequired={#ModelBytes}
 SetupIconFile=roonevis.ico
+WizardSmallImageFile=logo.bmp
 UninstallDisplayIcon={app}\Roonevis.exe
 WizardStyle=modern
 SolidCompression=yes

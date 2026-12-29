@@ -1,22 +1,22 @@
 "use strict";
 // The guide: one subject at a time, in short sentences. Every claim here must be true of the code.
-const TOPICS = ["steps", "files", "where", "during", "doubts", "trouble"];
+const TOPICS = ["steps", "where", "during", "doubts", "correct", "files", "trouble"];
 let topic = "steps";
 // Measured on this laptop, or the last answer from the service. Not known yet is also an answer.
 const forAnHour = (engine) => { const speed = state?.[engine].speed; return speed ? upper(about(3600 / speed)) : say().noTimeYet; };
 const hourPrice = () => dollars(state?.online.price ?? 0.2);
 const guideFa = () => ({
-    names: { steps: "سه قدم", files: "متن‌ها کجا هستند", where: "کامپیوتر یا آنلاین", during: "وقتی می‌نویسد", doubts: "جاهای نامطمئن", trouble: "اگر مشکلی پیش آمد" },
+    names: { steps: "سه قدم", files: "متن‌ها کجا هستند", where: "کامپیوتر یا آنلاین", during: "وقتی می‌نویسد", doubts: "جاهای نامطمئن", correct: "درست کردن متن", trouble: "اگر مشکلی پیش آمد" },
     count: (n) => `موضوع ${whole(n)} از ${whole(TOPICS.length)}`, next: (name) => `بعدی: ${name}`, back: "برگشت به فایل‌ها",
     steps: [
         ["۱. فایل‌ها را بیندازید", "فایل‌های صوتی کلاس را به داخل پنجره بکشید."],
         ["۲. جایش را انتخاب کنید", "روی همین کامپیوتر یا آنلاین."],
-        ["۳. بخوانید و درست کنید", "متن را بخوانید، جاهای نامطمئن را بشنوید و غلط‌ها را درست کنید."],
+        ["۳. بخوانید و درست کنید", "جاهای آبی را بشنوید و غلط‌ها را همان‌جا در متن درست کنید."],
     ],
     recording: "فایل صوتی", textFile: "فایل متنی", lesson: "ریاضی، جلسهٔ ۱",
     files: [
         "نام متن همان نام فایل صوتی است. اگر آن نام گرفته شده باشد، یک شماره هم می‌گیرد.",
-        "در «خواندن» روی متن کلیک کنید و همان‌جا ویرایشش کنید. تغییرها خودشان ذخیره می‌شوند. متن را به‌صورت Word یا PDF هم می‌توانید ذخیره کنید.",
+        "هر چه در «خواندن» درست کنید در همین فایل هم نوشته می‌شود. متن را به‌صورت Word یا PDF هم می‌توانید ذخیره کنید.",
         "فایلی که بیرون از برنامه عوض کرده‌اید هیچ‌وقت بازنویسی نمی‌شود، و برداشتن از فهرست فایلی را پاک نمی‌کند.",
     ],
     compared: "مقایسه",
@@ -34,9 +34,19 @@ const guideFa = () => ({
         ["افزودن فایل", "فایل‌های تازه به آخر فهرست می‌روند."],
     ],
     doubts: [
-        ["رنگ روی متن", "برنامه اینجا مطمئن نبوده است. خودتان یک بار گوش کنید."],
-        ["رویش کلیک کنید", "صدا از ۲ ثانیه قبل از همان‌جا پخش می‌شود. بعد می‌توانید درستش کنید، پاکش کنید یا بگویید درست است."],
+        ["رنگ آبی روی متن", "برنامه اینجا مطمئن نبوده، یا صدایی بوده که نوشته نشده است."],
+        ["رویش کلیک کنید", "صدا از ۲ ثانیه قبل از همان‌جا پخش می‌شود و زیرش می‌پرسد با آن چه کنید."],
         ["یادتان باشد", "اشتباه ممکن است جاهای دیگر هم باشد، نه فقط اینجا."],
+    ],
+    saves: "ذخیره کردن لازم نیست. هر تغییر خودش در برنامه و در فایل متنی ذخیره می‌شود.",
+    click: "روی این کلیک کنید", does: "این می‌شود",
+    correct: [
+        [null, "هر کلمه‌ای در متن", "همان‌جا بنویسید. جاهای آبی سر جایشان می‌مانند."],
+        [PENCIL, "ویرایش", "کلمه‌های آبی را عوض کنید و Enter را بزنید."],
+        [BIN, "پاک کردن", "کلمه‌های آبی از متن پاک می‌شوند. برای وقتی که فقط سروصدا بوده است."],
+        [TICK, "درست است", "کلمه‌ها می‌مانند و رنگ آبی برداشته می‌شود."],
+        [null, "برگرداندن", "آخرین کارتان برمی‌گردد. Ctrl+Z هم همین کار را می‌کند."],
+        [null, "برگرداندن متن اول", "همهٔ تغییرهای شما در این متن برداشته می‌شود. قبلش از شما می‌پرسد."],
     ],
     happened: "چه شده", todo: "چه کار کنید",
     trouble: [
@@ -48,17 +58,17 @@ const guideFa = () => ({
     ],
 });
 const guideEn = () => ({
-    names: { steps: "Three steps", files: "Where your texts are", where: "Computer or online", during: "While it writes", doubts: "Doubtful places", trouble: "If something goes wrong" },
+    names: { steps: "Three steps", files: "Where your texts are", where: "Computer or online", during: "While it writes", doubts: "Doubtful places", correct: "Correcting the text", trouble: "If something goes wrong" },
     count: (n) => `Topic ${whole(n)} of ${whole(TOPICS.length)}`, next: (name) => `Next: ${name}`, back: "Back to recordings",
     steps: [
         ["1. Drop the files", "Drag your class recordings into the window."],
         ["2. Choose where", "On this computer, or online."],
-        ["3. Read and correct", "Read the text, listen to the doubtful places and correct the mistakes."],
+        ["3. Read and correct", "Listen to the blue places and correct mistakes right in the text."],
     ],
     recording: "Recording", textFile: "Text file", lesson: "ریاضی، جلسهٔ ۱",
     files: [
         "The text has the same name as the recording. If that name is taken, it also gets a number.",
-        "In “Read”, click on the text and edit it right there. Changes save by themselves. You can also save the text as Word or PDF.",
+        "What you correct in “Read” is written to this file too. You can also save the text as Word or PDF.",
         "A file you changed outside the app is never overwritten, and removing something from the list deletes no file.",
     ],
     compared: "Compared",
@@ -76,9 +86,19 @@ const guideEn = () => ({
         ["Adding recordings", "New ones go to the end of the list."],
     ],
     doubts: [
-        ["The highlight", "The app was not sure here. Listen to it once yourself."],
-        ["Click on it", "The sound plays from 2 seconds before that place. Then you can edit it, delete it or say that it is right."],
+        ["Blue on the text", "The app was not sure here, or there was sound that it did not write."],
+        ["Click on it", "The sound plays from 2 seconds before that place. Under it you choose what to do with it."],
         ["Remember", "Mistakes can be in other places too, not only here."],
+    ],
+    saves: "There is nothing to save. Every change is kept in the app and in the text file by itself.",
+    click: "Click on this", does: "What happens",
+    correct: [
+        [null, "Any word in the text", "Type right there. The blue places stay where they are."],
+        [PENCIL, "Edit", "Change the blue words and press Enter."],
+        [BIN, "Delete", "The blue words are removed from the text. For when it was only noise."],
+        [TICK, "It is right", "The words stay and the blue goes away."],
+        [null, "Undo", "Takes back the last thing you did. Ctrl+Z does the same."],
+        [null, "Bring back the first text", "Removes all your changes in this text. It asks you first."],
     ],
     happened: "What happened", todo: "What to do",
     trouble: [
@@ -95,6 +115,7 @@ const fork = () => [[271, 24], [605, 78]].map(([x, y]) => upTo(28).map((q) => {
     const tx = (x + spread(q, 28) * 62).toFixed(1), ty = y + q * 1.75;
     return `M1000 ${ty.toFixed(1)}H${(Number(tx) + 34).toFixed(1)}Q${tx} ${ty.toFixed(1)} ${tx} ${(ty + 42).toFixed(1)}V200`;
 }).join("")).join("");
+const two = (left, right, rows) => el("table", { class: "two" }, el("thead", {}, el("tr", {}, el("th", { scope: "col" }, left), el("th", { scope: "col" }, right))), el("tbody", {}, rows.map(([what, then]) => el("tr", {}, el("th", { scope: "row" }, what), el("td", {}, then)))));
 function guideBody(g) {
     const w = say(), scene = (paths) => drawing("0 0 1000 1000", paths, "scene");
     switch (topic) {
@@ -118,7 +139,8 @@ function guideBody(g) {
             const doubt = (text) => el("span", { class: "doubt" }, text, "\u2060", doubtSign());
             return [el("div", { class: "sample", lang: "fa", dir: "rtl" }, el("p", {}, "فرض کنید از خونه تا مدرسه ", doubt("ده کیلومتره"), " و شما بیست دقیقه‌ای می‌رسید."), el("p", {}, doubt("[اینجا صدایی هست که نوشته نشده]"))), facts(g.doubts)];
         }
-        case "trouble": return [el("table", { class: "two" }, el("thead", {}, el("tr", {}, el("th", { scope: "col" }, g.happened), el("th", { scope: "col" }, g.todo))), el("tbody", {}, g.trouble.map(([what, todo]) => el("tr", {}, el("th", { scope: "row" }, what), el("td", {}, todo)))))];
+        case "correct": return [two(g.click, g.does, g.correct.map(([sign, what, does]) => [[sign && icon(sign, 17), what], does])), el("p", { class: "soft" }, g.saves)];
+        case "trouble": return [two(g.happened, g.todo, g.trouble)];
     }
 }
 function guideScreen() {

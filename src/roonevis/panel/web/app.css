@@ -47,7 +47,7 @@ svg { display: block; fill: none; }
 
 /* Top */
 .top { flex: none; height: 64px; display: flex; align-items: center; gap: 40px; border-bottom: 1px solid var(--ink); }
-.name { font-size: 27px; font-weight: 200; line-height: 1; }
+.logo { flex: none; width: 40px; height: 40px; }
 .places { display: flex; gap: 30px; }
 .tongue { display: flex; gap: 20px; }
 .places button, .tongue button { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 10px; }
@@ -230,6 +230,8 @@ th, td { text-align: start; font-weight: 300; padding: 13px 0; padding-inline-en
 thead th { font-size: 21px; font-weight: 400; border-bottom-color: var(--ink); }
 th[scope="row"] { font-weight: 400; }
 .two th:first-child { width: 36%; }
+.two th, .two td { padding-block: 10px; }
+th .icon { display: inline-block; vertical-align: -2px; margin-inline-end: 12px; color: var(--blue); }
 
 /* A low window: the words matter more than the sign */
 @media (max-height: 640px) { .alarm > .icon { display: none; } }

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const web = join(here, "../src/roonevis/panel/web");
 const port = Number(process.env.PORT || 5173);
-const kinds = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+const kinds = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
 
 const compile = (project) => new Promise((done) =>
   execFile(process.execPath, [join(here, "node_modules/typescript/bin/tsc"), "-p", project], { cwd: here }, (error, out) => done(error ? out || String(error) : "")));
