@@ -74,7 +74,7 @@ def panel(args) -> int:
 
 def check(args) -> int:
     """Everything we need to know to tune for a laptop."""
-    from .engines import shenava
+    from .engines import models
     from .panel.api import Api
 
     for name, value in system.describe().items():
@@ -82,7 +82,7 @@ def check(args) -> int:
     api = Api(system.data_folder())
     print(f"{'threads used':20} {api._tuning.worker_threads()}")
     print(f"{'local model':20} {api._tuning.local_model}")
-    if not shenava.installed(system.data_folder(), api._tuning):
+    if not models.installed(system.data_folder(), api._tuning):
         print("\nThe model is not here yet. Run: roonevis get-model")
         return 1
     api.measure()
@@ -98,24 +98,24 @@ def check(args) -> int:
 def get_model(args) -> int:
     """Without a name: the model the app uses. The others are only for comparing, or for `local_model` in tuning.json."""
     from . import tuning
-    from .engines import shenava
+    from .engines import models
     from .store import Store
 
     folder = system.data_folder()
     store = Store(folder)
-    used = shenava.chosen(store, tuning.load(folder)).local_model
+    used = models.chosen(store, tuning.load(folder)).local_model
     store.close()
     if args.list:
-        for name, package in shenava.MODELS.items():
+        for name, package in models.MODELS.items():
             here = "downloaded" if package.installed(folder / "models" / name) else ""
             print(f"{'*' if name == used else ' '} {name:20} {package.size / 1e6:4.0f} MB  {here:11} {package.note}")
         print("\n* is used. Change it in the settings of the app.")
         return 0
     name = args.name or used
-    if name not in shenava.MODELS:
+    if name not in models.MODELS:
         print(f"The app has no model called {name}. See: roonevis get-model --list")
         return 1
-    shenava.package(name).download(folder / "models" / name, lambda part: print(f"\r{part:.0%}", end="", flush=True))
+    models.package(name).download(folder / "models" / name, lambda part: print(f"\r{part:.0%}", end="", flush=True))
     print(f"\nready: {folder / 'models' / name}")
     return 0
 

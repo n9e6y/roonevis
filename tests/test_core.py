@@ -56,6 +56,22 @@ def test_a_word_said_twice_across_a_cut_stays_twice():
     assert not seam.doubtful
 
 
+@pytest.mark.parametrize("times", [(17.95, 18.05), (18.05, 17.95), (17.5, 17.52), (18.5, 18.47)])
+def test_punctuation_at_a_cut_neither_loses_nor_repeats_a_word(times):
+    left = [Word("شروع", 17.0, 17.3), Word("کنم", times[0], times[0] + 0.2)]
+    right = [Word("شروع", 17.02, 17.3), Word("کنم.", times[1], times[1] + 0.2), Word("آره،", 19.5, 19.8)]
+    words, seam = join(left, right, 18.0, T)
+    assert [w.text.strip(".") for w in words] == ["شروع", "کنم", "آره،"]
+    assert not seam.uncertain, "both heard the same words"
+
+
+def test_a_repeat_is_seen_through_punctuation():
+    words = [Word(t, n * 0.5, n * 0.5 + 0.4) for n, t in enumerate(["خب،", "خب", "خب،", "خب."])]
+    assert [m.reason for m in checks.repeats(words)] == ["repeat"]
+    dashes = [Word(t, n * 0.5, n * 0.5 + 0.4) for n, t in enumerate(["-", "،", ".", "!"])]
+    assert checks.repeats(dashes) == [], "signs alone are not the same word"
+
+
 def test_a_word_only_one_side_heard_is_kept_and_reported():
     left = [Word("یک", 17.0, 17.2), Word("آرام", 18.1, 18.3)]
     right = [Word("سه", 18.7, 18.9)]

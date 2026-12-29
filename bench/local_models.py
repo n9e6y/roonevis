@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from roonevis import audio, cutting, system  # noqa: E402
 from roonevis.engines.package import Package  # noqa: E402
+from roonevis.engines import tinyasr  # noqa: E402
 from roonevis.engines.shenava import MODELS as APP, Shenava  # noqa: E402
 from roonevis.tuning import Tuning  # noqa: E402
 
@@ -100,6 +101,12 @@ def nava(gpu: bool = True):
     return hear
 
 
+def tiny():
+    """The app's own code. The library must be there: native/tinyasr/build.py."""
+    engine = tinyasr.TinyAsr(HOME / "tinyasr", THREADS)
+    return lambda sound: " ".join(w.text for w in engine.hear(sound, 0.0))
+
+
 @dataclass(frozen=True)
 class Model:
     title: str
@@ -130,6 +137,7 @@ MODELS = {
     "shenava": Model("Shenava CTC", "in the app before", lambda: shenava("shenava"), HOME / "shenava", APP["shenava"]),
     "shenava2-words": Model("Shenava transducer + words", "given a list of subject words", lambda: with_words(WORDS),
                             BENCH / "shenava-words", _WORDS, (WORDS,)),
+    "tiny": Model("TinyASR", "in the app", tiny, HOME / "tinyasr", tinyasr.PACKAGE, (tinyasr.LIBRARY,)),
     "nano": Model("Nava Nano", "small streaming model", nano, BENCH / "nano", _NANO),
     "nava": Model("Nava", "Whisper Turbo, graphics chip", nava, BENCH / "nava", _NAVA),
     "nava-cpu": Model("Nava, no graphics chip", "same model, for its speed", lambda: nava(gpu=False), BENCH / "nava", _NAVA),

@@ -8,6 +8,7 @@ See `.claude/skills/long-audio` for the reasoning and `bench/join_simulation.py`
 from dataclasses import dataclass, replace
 
 from .model import Word
+from .persian import bare
 from .tuning import Tuning
 
 
@@ -19,12 +20,17 @@ class Seam:
 
 
 def _pair(left: list[Word], right: list[Word], tolerance: float) -> list[tuple[int, int]]:
-    """Pair equal words, in order, only if close in time. Most pairs win, then the closest times."""
+    """Pair equal words, in order, only if close in time. Most pairs win, then the closest times.
+
+    Punctuation doesn't count. The two sides often disagree about it, and a word without its pair can be written twice
+    or not at all when its two times fall on different sides of the cut.
+    """
     n, m = len(left), len(right)
+    said, again = [bare(w.text) for w in left], [bare(w.text) for w in right]
 
     def gain(i: int, j: int) -> float | None:
         apart = abs(left[i].start - right[j].start)
-        return -apart if left[i].text == right[j].text and apart <= tolerance else None
+        return -apart if said[i] == again[j] and apart <= tolerance else None
 
     best = [[(0, 0.0)] * (m + 1) for _ in range(n + 1)]
     for i in range(n - 1, -1, -1):

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import audio, checks, cutting, engines, joining, output, system, tuning
 from .audio import AudioError, Stopped
-from .engines import EngineError, shenava
+from .engines import EngineError, models
 from .model import from_rows
 from .store import Store
 
@@ -38,7 +38,7 @@ class Worker:
     def __init__(self, folder: Path, demo: bool = False, make=engines.make, sleep=time.sleep):
         self.folder, self.demo, self.make, self.sleep = folder, demo, make, sleep
         self.store = Store(folder)
-        self.tuning = shenava.chosen(self.store, tuning.load(folder))
+        self.tuning = models.chosen(self.store, tuning.load(folder))
         self.temporary = folder / "temporary"
         self.temporary.mkdir(exist_ok=True)
         self.ready: dict[str, object] = {}

@@ -20,7 +20,7 @@ Recordings are transcribed on your own computer. You can also choose an online s
 
 Download [Roonevis-Setup.exe](https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe), open it and press «نصب». It needs 64-bit Windows 10 or 11 and no administrator password.
 
-During setup it downloads the speech model (136 MB) [from its makers' page](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and checks that it is the right one. After that, the app works without internet. If the download fails, you can finish the setup and get the model later, inside the app.
+During setup it downloads two speech models (174 MB) from their makers' pages, [Shenava](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), and checks that they are the right ones. After that, the app works without internet. If the download fails, you can finish the setup and get them later, inside the app. The settings let you choose between the two.
 
 The file has no paid certificate, so Windows may say "Windows protected your PC". If you got it from the link above, choose "More info" and "Run anyway".
 
@@ -55,11 +55,18 @@ uv run roonevis check
 
 `check` describes your computer and measures how fast it can transcribe.
 
+The second model, TinyASR, runs on an engine that you build once. This needs git and [Rust](https://rustup.rs). Without it, the app offers only Shenava.
+
+```
+uv run python native/tinyasr/build.py
+uv run roonevis get-model tinyasr
+```
+
 ## The two engines
 
 | | On this computer | Online |
 |---|---|---|
-| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [ElevenLabs](https://elevenlabs.io) Scribe v3, directly or through [OpenRouter](https://openrouter.ai/elevenlabs/scribe-v3) |
+| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), or [TinyASR](https://github.com/dkaraush/tinyasr) | [ElevenLabs](https://elevenlabs.io) Scribe v3, directly or through [OpenRouter](https://openrouter.ai/elevenlabs/scribe-v3) |
 | Cost | Free | About $0.20 per hour of audio (December 2026) |
 | Internet | Only to download the model | Needed |
 | Your recording | Stays on your computer | Is sent to ElevenLabs, with an OpenRouter key by way of OpenRouter |
@@ -95,10 +102,15 @@ The tests need no model and no internet. They use recordings made of tones whose
 | `src/roonevis/engines/` | The local and online engines, and the pretend ones |
 | `src/roonevis/panel/` | The window: HTML, CSS and compiled scripts |
 | `ui/` | The window's TypeScript source. `npm install && npm run dev` there shows it in a browser with pretend data |
+| `native/tinyasr/` | Our change to the TinyASR engine, and the script that builds it. GPL-3.0 |
 | `installer/` | The Windows setup. GitHub builds it and tries it: `.github/workflows/installer.yml` |
 | `tests/` | The tests |
 | `bench/` | A simulation that tries to break the joining rule, and a window that shows several local models side by side (`uv run python bench/compare.py`) |
 
 ## Licence
 
-The setup is made with [Inno Setup](https://jrsoftware.org), with its Persian translation by Peyman Mohammadi (MIT). The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model by Reza2kn is Apache-2.0 and is downloaded separately, in the [converted form](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) by 1saeed.
+The code in this repository is under the MIT licence, see [LICENSE](LICENSE), except `native/tinyasr/`.
+
+[TinyASR](https://github.com/dkaraush/tinyasr), its Persian model and our change to it are under the GNU General Public License, version 3 or later. The setup on the releases page contains that engine, so **the installed program as a whole is offered under the GPL, version 3 or later**. Its source is this repository at the same version, together with `tinyasr-source.zip` on the same releases page. A copy built without TinyASR contains none of it.
+
+The setup is made with [Inno Setup](https://jrsoftware.org), with its Persian translation by Peyman Mohammadi (MIT). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model by Reza2kn is Apache-2.0 and is downloaded separately, in the [converted form](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) by 1saeed.

@@ -32,7 +32,7 @@ interface PanelState {
   hold: { kind: Trouble; engine: Engine; file?: number } | null;
   recent: string;
   battery: boolean;
-  local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; models: { name: string; megabytes: number; here: boolean }[] };
+  local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; title: string; models: { name: string; megabytes: number; here: boolean }[] };
   online: { ready: boolean; service: Service; speed: number; price: number; spent: number };
   place: Engine; // selected first when there is something to write
   folder: string;

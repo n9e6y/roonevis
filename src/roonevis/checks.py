@@ -7,6 +7,7 @@ import numpy as np
 from .audio import FRAME
 from .joining import Seam
 from .model import Mark, Word
+from .persian import bare
 from .tuning import Tuning
 
 
@@ -30,7 +31,7 @@ def unwritten(words: list[Word], levels: np.ndarray, duration: float, tuning: Tu
 
 def repeats(words: list[Word], longest: int = 8) -> list[Mark]:
     """The same phrase three times in a row. A single word needs four: teachers do say «خب خب خب»."""
-    texts = [w.text for w in words]
+    texts = [bare(w.text) for w in words]
     marks, i = [], 0
     while i < len(texts):
         for size in range(1, longest + 1):

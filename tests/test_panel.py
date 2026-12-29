@@ -117,7 +117,7 @@ def test_the_download_can_be_stopped_and_leaves_no_half_file(api, tmp_path, monk
             on_progress(n / 500)
             time.sleep(0.01)
 
-    monkeypatch.setattr(panel.shenava.Package, "download", lambda self, *given: slow(*given))
+    monkeypatch.setattr(panel.models.Package, "download", lambda self, *given: slow(*given))
     api.get_model()
     time.sleep(0.1)
     api.stop_model()

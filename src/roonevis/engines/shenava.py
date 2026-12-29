@@ -1,28 +1,25 @@
 """Shenava Koochik, a 114M-parameter Persian model, through sherpa-onnx. Apache-2.0.
 
 It comes with two decoders. The app uses the transducer: on a real lesson it dropped fewer words than CTC, and its word
-times were closer to the sound (`docs/03-engines.md`). CTC can be picked in the settings, or with `local_model` in
-tuning.json.
+times were closer to the sound (`docs/03-engines.md`). CTC is for the builder: `local_model` in tuning.json.
 
 Each file says itself how its input must be normalised (`normalize_type`): the CTC one leaves it empty on purpose, the
 transducer asks for "per_feature". Don't change either. The wrong one produces garbage.
 """
 
 import os
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from ..audio import RATE
 from ..model import Word
-from ..tuning import Tuning
 from . import EngineError
 from .package import Package
 
 MODELS = {
     "shenava-transducer": Package(
-        "the one the app needs",
+        "Shenava",
         "https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8/resolve/558348a5d75cb2660519eded1ca08a8c6633bbe5/",
         {"tokens.txt": (11862, "9fdf2c0e7a00b1d6ce223a32a6e5e62a60a08767058d26c5f96021cd000ddda8"),
          "joiner.int8.onnx": (1408182, "9ee672bb5498d6665c042a6ac7730b12b3932ac5dbf4f9971af58cdebc3b4f16"),
@@ -35,27 +32,6 @@ MODELS = {
          "model.onnx": (458819249, "6a564b5541920ce1c37bbc91d22e4b3a6838648b9b327eb88997e8db1f90950d")}),
 }
 TOKEN_SECONDS = 0.08
-
-
-def chosen(store, tuning: Tuning) -> Tuning:
-    """What was picked in the settings wins over tuning.json."""
-    name = store.get("local_model")
-    return replace(tuning, local_model=name) if name in MODELS else tuning
-
-
-def package(name: str) -> Package:
-    if name not in MODELS:
-        raise ValueError(f"local_model must be one of: {', '.join(MODELS)}")
-    return MODELS[name]
-
-
-def place(folder: Path, tuning: Tuning) -> Path:
-    """Where the model in use lives, inside the data folder."""
-    return folder / "models" / tuning.local_model
-
-
-def installed(folder: Path, tuning: Tuning) -> bool:
-    return package(tuning.local_model).installed(place(folder, tuning))
 
 
 def words_from_tokens(tokens: list[str], times: list[float], start: float) -> list[Word]:
@@ -75,7 +51,7 @@ def words_from_tokens(tokens: list[str], times: list[float], start: float) -> li
 class Shenava:
     def __init__(self, folder: Path, threads: int, name: str = "shenava-transducer"):
         """`folder` holds the files of the model called `name`."""
-        if not package(name).installed(folder):
+        if not MODELS[name].installed(folder):
             raise EngineError("no_model")
         import sherpa_onnx
 

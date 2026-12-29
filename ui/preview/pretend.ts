@@ -31,8 +31,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
 
   const fresh = (): PanelState => ({
     version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
-    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "shenava-transducer",
-      models: [{ name: "shenava-transducer", megabytes: 136, here: true }, { name: "shenava", megabytes: 459, here: false }] },
+    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "shenava-transducer", title: "Shenava",
+      models: [{ name: "shenava-transducer", megabytes: 136, here: true }, { name: "tinyasr", megabytes: 38, here: false }] },
     online: { ready: true, service: "elevenlabs", speed: 40, price: 0.2, spent: 1.35 },
     place: "local",
     folder: window.folder ?? "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
@@ -208,6 +208,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     choose_model: async (name) => {
       if (now.running) return false;
       now.local.model = name;
+      now.local.title = name === "tinyasr" ? "TinyASR" : "Shenava";
       now.local.ready = now.local.models.find((m) => m.name === name)!.here;
       return true;
     },

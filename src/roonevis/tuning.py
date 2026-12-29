@@ -13,7 +13,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Tuning:
     # Local recognition
-    local_model: str = "shenava-transducer"  # the choices are in engines/shenava.py. `roonevis get-model --list`
+    local_model: str = "shenava-transducer"  # the choices are in engines/models.py. `roonevis get-model --list`
     threads: int = 0  # 0 = half of the logical processors, at most 4
 
     # Cutting, in seconds. core_max + 2 * context must stay within what the model can hear at once.

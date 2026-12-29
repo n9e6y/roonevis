@@ -291,8 +291,11 @@ def test_a_closed_folder_is_refused_at_once(api, tmp_path, monkeypatch):
     assert not api.choose_folder() and len(tries) == 1
 
 
-def test_another_model_can_be_picked_but_not_during_work(api, tmp_path):
+def test_another_model_can_be_picked_but_not_during_work(api, tmp_path, monkeypatch):
+    from roonevis.engines import tinyasr
     from roonevis.worker import Worker
+
+    monkeypatch.setattr(tinyasr, "LIBRARY", Path(__file__))  # this copy of the source may not have built it
 
     names = [m["name"] for m in api.state()["local"]["models"]]
     assert api.state()["local"]["model"] == names[0] == "shenava-transducer"
@@ -301,6 +304,7 @@ def test_another_model_can_be_picked_but_not_during_work(api, tmp_path):
     api._store.set("speed", 12.0)
     assert api.choose_model(names[1])
     assert api._store.get("speed") is None and api._tuning.local_model == names[1]
+    assert api.state()["local"]["title"] == "TinyASR"
     assert Worker(tmp_path, demo=True).tuning.local_model == names[1], "the worker uses it too"
     api._store.set("running", True)
     assert not api.choose_model(names[0]) and api._tuning.local_model == names[1]

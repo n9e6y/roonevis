@@ -46,3 +46,6 @@ CLAUDE.md
 ui/node_modules/
 ui/build/
 /roonevis-logo
+
+# TinyASR, built by native/tinyasr/build.py
+src/roonevis/engines/lib/

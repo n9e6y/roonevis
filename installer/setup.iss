@@ -1,4 +1,4 @@
-﻿; The setup program. One click: it copies the app, fetches the speech model from its makers, and puts a picture on the desktop.
+﻿; The setup program. One click: it copies the app, fetches the speech models from their makers, and puts a picture on the desktop.
 ; For this Windows user only, so no administrator password. Built by build.ps1 with Inno Setup 6.7.
 #include "build\facts.iss"
 
@@ -37,7 +37,7 @@ Name: "fa"; MessagesFile: "compiler:Default.isl,Farsi.isl"
 SetupWindowTitle=نصب %1
 WizardReady=نصب رونویس
 ReadyLabel1=«نصب» را بزنید. بقیهٔ کارها خودش انجام می‌شود.
-ReadyLabel2b=فایل زبان فارسی هم همین حالا از اینترنت دانلود می‌شود (حدود ۱۳۶ مگابایت). فقط یک بار لازم است و بعد برنامه بدون اینترنت کار می‌کند.
+ReadyLabel2b=فایل زبان فارسی هم همین حالا از اینترنت دانلود می‌شود (حدود ۱۷۴ مگابایت). فقط یک بار لازم است و بعد برنامه بدون اینترنت کار می‌کند.
 FinishedHeadingLabel=رونویس آماده است
 FinishedLabel=از این به بعد با آیکون «رونویس» روی دسکتاپ بازش کنید.
 ClickFinish=
@@ -74,11 +74,11 @@ begin
   Page.ShowBaseNameInsteadOfUrl := True;
 end;
 
-procedure AddIfMissing(Name, Url, Checksum: String);
+procedure AddIfMissing(Folder, Name, Url, Checksum: String);
 var
   There: String;
 begin
-  There := ExpandConstant('{#ModelFolder}\') + Name;
+  There := ExpandConstant(Folder) + '\' + Name;
   try
     if FileExists(There) and (GetSHA256OfFile(There) = Checksum) then Exit;
   except

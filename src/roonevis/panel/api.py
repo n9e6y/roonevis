@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import __version__, audio, editing, engines, export, output, system, tuning
 from ..audio import AudioError
-from ..engines import EngineError, shenava
+from ..engines import EngineError, models
 from ..model import Mark, Word, from_rows
 from ..runner import Runner
 from ..store import Store
@@ -68,8 +68,8 @@ class Api:
         self._service: str | None = None  # whose key we have, "" for none, None before we looked
 
     def _use_model(self) -> None:
-        self._tuning = shenava.chosen(self._store, tuning.load(self._folder))
-        self._package = shenava.package(self._tuning.local_model)
+        self._tuning = models.chosen(self._store, tuning.load(self._folder))
+        self._package = models.package(self._tuning.local_model)
         if self._store.get("speed_of") != self._tuning.local_model:  # the speed we know is another model's
             self._store.set("speed", None)
             self._store.set("speed_of", self._tuning.local_model)
@@ -81,7 +81,7 @@ class Api:
         store = self._store
         written, only = store.written(), store.get("only") if store.get("running", False) else None
         files = [self._describe(f, f["id"] in written, only) for f in store.files()]
-        ready = self._demo or shenava.installed(self._folder, self._tuning)
+        ready = self._demo or models.installed(self._folder, self._tuning)
         speed = store.get("speed")
         if ready and speed is None and not self._measuring and not store.get("running", False):
             self.measure()
@@ -91,9 +91,10 @@ class Api:
             "hold": store.get("hold"), "recent": self._recent(files), "battery": system.on_battery(),
             "local": {"ready": ready, "speed": speed, "measuring": self._measuring, "download": self._download,
                       "download_failed": self._download_failed, "model": self._tuning.local_model,
-                      "models": [{"name": name, "megabytes": round(package.size / 1e6),
-                                  "here": self._demo or package.installed(self._folder / "models" / name)}
-                                 for name, package in shenava.MODELS.items()]},
+                      "title": models.TITLES.get(self._tuning.local_model, self._tuning.local_model),
+                      "models": [{"name": name, "megabytes": round(models.package(name).size / 1e6),
+                                  "here": self._demo or models.package(name).installed(self._folder / "models" / name)}
+                                 for name in models.offered()]},
             "online": {"ready": self._demo or bool(self._whose_key()), "service": self._whose_key() or "elevenlabs", "speed": store.get("online_speed", ONLINE_SPEED),
                        "price": 0.20, "spent": store.spent()},
             "place": store.get("place", "local"),
@@ -418,7 +419,7 @@ class Api:
 
     def choose_model(self, name: str) -> bool:
         """Another model for this computer. Not in the middle of work: the worker and our measuring use the current one."""
-        if name not in shenava.MODELS:
+        if name not in models.offered():
             raise ValueError(name)
         if self._store.get("running", False) or self._runner.alive() or self._measuring or self._download is not None:
             return False
@@ -467,7 +468,7 @@ class Api:
         if self._download is not None:
             return
         self._download, self._download_failed, self._download_unwanted = 0.0, False, False
-        folder, package = shenava.place(self._folder, self._tuning), self._package
+        folder, package = models.place(self._folder, self._tuning), self._package
 
         def progress(part: float) -> None:
             if self._download_unwanted:

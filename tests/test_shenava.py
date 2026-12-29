@@ -11,6 +11,7 @@ import pytest
 from roonevis.audio import RATE
 from roonevis.engines import EngineError, make
 from roonevis.engines.package import Package
+from roonevis.engines.models import MODELS as ALL
 from roonevis.engines.shenava import MODELS, Shenava, words_from_tokens
 from roonevis.tuning import Tuning
 
@@ -132,8 +133,8 @@ def test_real_library(tmp_path, monkeypatch, name, tiny):
 
 def test_the_app_uses_the_transducer_and_others_are_optional():
     assert Tuning().local_model == "shenava-transducer"
-    assert all(len(checksum) == 64 for p in MODELS.values() for _, checksum in p.files.values())
-    assert all("/resolve/main/" not in p.source for p in MODELS.values()), "a fixed version, not the newest one"
+    assert all(len(checksum) == 64 for p in ALL.values() for _, checksum in p.files.values())
+    assert all("/resolve/main/" not in p.source for p in ALL.values()), "a fixed version, not the newest one"
 
 
 @pytest.fixture

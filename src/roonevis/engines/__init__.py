@@ -78,9 +78,9 @@ def make(choice: str, folder: Path, tuning: Tuning, demo: bool = False):
 
         return DemoLocal() if choice == "local" else DemoOnline()
     if choice == "local":
-        from . import shenava
+        from . import models
 
-        return shenava.Shenava(shenava.place(folder, tuning), tuning.worker_threads(), tuning.local_model)
+        return models.make(folder, tuning)
     from .openrouter import OpenRouter
     from .scribe import Scribe
 

@@ -8,12 +8,16 @@ from PyInstaller.utils.hooks import collect_dynamic_libs
 
 here = Path(SPECPATH)
 root = here.parent
+engine = root / "src" / "roonevis" / "engines" / "lib"  # made by native/tinyasr/build.py. Without it, stop here.
+if not any(engine.glob("*tinyasr*")):
+    raise SystemExit("Run native/tinyasr/build.py first")
 web = root / "src" / "roonevis" / "panel" / "web"
 
 
 def licences():
     """What the libraries ask us to pass on."""
     found = [(str(root / "LICENSE"), "licences/roonevis")]
+    found += [(str(root / "native" / "tinyasr" / name), "licences/tinyasr") for name in ("LICENSE", "LICENSE-EXCEPTION.md", "README.md")]
     for package in metadata.distributions():
         for file in package.files or []:
             if file.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")) and file.locate().exists():
@@ -24,7 +28,7 @@ def licences():
 a = Analysis(
     [str(here / "start.py")],
     pathex=[str(root / "src")],
-    binaries=collect_dynamic_libs("sherpa_onnx"),
+    binaries=[*collect_dynamic_libs("sherpa_onnx"), *((str(file), "roonevis/engines/lib") for file in engine.iterdir())],
     datas=[(str(web), "roonevis/panel/web"), *licences()],
     excludes=["roonevis.engines.demo", "tkinter", "pytest", "onnx"],  # without the pretend engines there is no demo
 )

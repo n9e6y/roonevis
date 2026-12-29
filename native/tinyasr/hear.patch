@@ -1,0 +1,58 @@
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 4d4f8cc..9ca3771 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -602,6 +602,19 @@ pub unsafe extern "C" fn tinyasr_file_free(f: *mut CFile) {
+     }
+ }
+ 
++/// Added for Roonevis: see `Transcription::hear`.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_hear(f: *mut CFile, pcm: *const f32, n: usize, beam: u32) -> *const c_char {
++    // SAFETY: f is null or came from tinyasr_file_new; pcm is null or points to n floats.
++    let Some(f) = (unsafe { f.as_mut() }) else {
++        return core::ptr::null();
++    };
++    let ws = f.f.hear(unsafe { samples(pcm, n) }, beam.max(1) as usize);
++    let mut o = String::new();
++    words(&ws, &mut o);
++    put(&mut f.out, &o)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/file.rs b/src/file.rs
+index d761668..12ce55f 100644
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -404,3 +404,16 @@ impl Transcription<'_> {
+ fn cut(ws: &[W], j: usize) -> usize {
+     ((ws[j].te + ws[j + 1].t) / 2.0 / 0.04 + 0.5) as usize
+ }
++
++impl Transcription<'_> {
++    /// Added for Roonevis: every sample given is recognized. No voice detector, no cuts, no added full stops.
++    /// Times are the model's own emissions, moved back by its delay.
++    pub fn hear(&self, pcm: &[f32], beam: usize) -> Vec<Word> {
++        let m = self.m;
++        let mut x = pcm.to_vec();
++        x.resize(x.len() + crate::session::TAIL, 0.0);
++        let tk = m.with_threads(|| m.asr.full(&x, self.lang, beam, false, self.ctx_graph.as_ref()));
++        words(&m.asr.pieces, &tk, -crate::text::LAG).into_iter()
++            .map(|w| Word { start: w.t as f32, end: (w.tw.max(w.t) + 0.04) as f32, text: w.w, join: w.join }).collect()
++    }
++}
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..5451240 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -217,7 +217,7 @@ pub fn heard_until(w: &mut W, t: f64) {
+ }
+ 
+ /// How late the transducer writes a word after its sound (s): measured on FLEURS against the speech's own starts and ends.
+-const LAG: f64 = 0.32;
++pub(crate) const LAG: f64 = 0.32;
+ 
+ /// Ends a sentence: . ? ! … (Khmer ។, Persian ؟) or one of the language's own ends from the model file
+ /// ("lang.K.ends", Chinese 。？！), optionally followed by a closing quote.

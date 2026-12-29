@@ -898,15 +898,17 @@ function settingsScreen(): Child[] {
   const { local, online, folder, version, running, stopping } = state!, w = say();
   const section = (title: string, ...items: Child[]) => el("section", { class: "side" }, el("h2", {}, title), items);
   const { download, download_failed } = local;
-  const models = el("div", { class: "row models", role: "radiogroup", "aria-label": w.speed }, local.models.map((m) =>
-    el("label", { class: "pick" }, el("input", { type: "radio", name: "model", checked: m.name === local.model, "data-key": `model-${m.name}`,
+  const models = el("div", { class: "row models", role: "radiogroup", "aria-label": w.speed }, local.models.map((m, n) => {
+    const name = n ? w.otherVersion : w.recommended;
+    return el("label", { class: "pick" }, el("input", { type: "radio", name: "model", checked: m.name === local.model, "data-key": `model-${m.name}`,
       disabled: running || stopping || local.measuring || download !== null,
       onchange: () => act(async () => {
         const half = state!.files.filter((f) => started(f) && f.engine === "local").length;
         if ((!half || await ask(w.modelTitle, [], w.modelText(half), w.modelYes, w.modelNo)) && !(await api().choose_model(m.name))) notice(w.notNow);
         drawn = "";
       }) }),
-      m.here ? w.models[m.name] : `${w.models[m.name]}${lang === "fa" ? "،" : ","} ${w.megabytes(m.megabytes)}`)));
+      m.here ? name : `${name}${lang === "fa" ? "،" : ","} ${w.megabytes(m.megabytes)}`);
+  }));
 
   const keyBox = el("input", { type: "password", id: "key", autocomplete: "off", dir: "ltr", "data-key": "key" });
   const saveKey = () => act(async () => {
@@ -937,7 +939,7 @@ function settingsScreen(): Child[] {
   };
 
   return [el("div", { class: "settings", "data-scroll": "settings" },
-    place("local", w.speed, "Shenava", local.ready
+    place("local", w.speed, local.title, local.ready
       ? [local.measuring ? el("div", { class: "time words" }, w.measuring) : local.speed ? time(3600 / local.speed, w.perHour, "div") : el("p", {}, w.noSpeed),
           el("div", { class: "row" }, models, link(w.measureAgain, () => act(() => api().measure()), "last", { disabled: local.measuring || running }))]
       : download !== null

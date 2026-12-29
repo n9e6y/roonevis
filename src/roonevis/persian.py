@@ -1,4 +1,4 @@
-"""Two operations on Persian text. Never use the second one on her transcripts."""
+"""Operations on Persian text. Only `fix_letters` may change what she gets. The others are for comparing."""
 
 import re
 
@@ -8,6 +8,14 @@ _LETTERS = str.maketrans({"\u064a": "\u06cc", "\u0643": "\u06a9"})  # Arabic yeh
 def fix_letters(text: str) -> str:
     """The only change we make to what an engine wrote: the same letter with the Persian code."""
     return text.translate(_LETTERS)
+
+
+_OUTSIDE = re.compile(r"^\W+|\W+$")
+
+
+def bare(word: str) -> str:
+    """The word without the signs around it, to see whether two hearings are the same word: «کنم» and «کنم.»."""
+    return _OUTSIDE.sub("", word) or word
 
 
 _LOOSE = str.maketrans({"ى": "ی", "أ": "ا", "إ": "ا", "ؤ": "و", "ة": "ه", "ۀ": "ه", "\u200c": " "})

@@ -1,11 +1,11 @@
 # Builds Roonevis-Setup.exe and tries it on another Windows: install, write a recording without internet, open, uninstall.
-# A tag like v0.2.0 also puts it on the releases page. The speech model is never in it: setup fetches it from its makers.
+# A tag like v0.2.0 also puts it on the releases page. The speech models are never in it: setup fetches them from their makers.
 name: Installer
 on:
   push:
     tags: ["v*"]
     branches: ["**"]
-    paths: ["installer/**", "src/**", "uv.lock", ".github/workflows/installer.yml"]
+    paths: ["installer/**", "src/**", "native/**", "uv.lock", ".github/workflows/installer.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,11 @@ jobs:
         with:
           name: setup
           path: dist/Roonevis-Setup.exe
+          compression-level: 0
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: source
+          path: build/tinyasr-source.zip
           compression-level: 0
 
   try:
@@ -51,6 +56,8 @@ jobs:
           if ($done.ExitCode) { throw "Setup ended with $($done.ExitCode)" }
           Get-ChildItem "$env:DATA\models" -Recurse -File | Format-Table Name, Length
           if (!(Test-Path "$env:DATA\models\shenava-transducer\encoder.int8.onnx")) { throw "The model did not arrive" }
+          if (!(Test-Path "$env:DATA\models\tinyasr\fa.tzf.gz")) { throw "The second model did not arrive" }
+          if (!(Test-Path "$env:APP\_internal\licences\tinyasr\LICENSE")) { throw "The GPL is missing" }
           if ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk).Count -lt 1) { throw "No picture on the desktop" }
           "{0:N0} MB installed" -f ((Get-ChildItem $env:APP -Recurse | Measure-Object Length -Sum).Sum / 1MB)
       - name: Speak a recording
@@ -75,6 +82,19 @@ jobs:
           & $tool transcribe "$folder\جلسهٔ ۱.wav" --out "$folder\متن‌ها"
           if ($LASTEXITCODE) { throw "transcribe failed" }
           Get-Content "$folder\متن‌ها\جلسهٔ ۱.txt" -Encoding utf8
+          # The same with the other model. Then its speed with only what a processor from 2015 can do.
+          Set-Content "$env:DATA\tuning.json" '{"local_model": "tinyasr"}'
+          & $tool check
+          if ($LASTEXITCODE) { throw "check failed with tinyasr" }
+          Copy-Item "$folder\جلسهٔ ۱.wav" "$folder\جلسهٔ ۲.wav"
+          Add-Content "$folder\جلسهٔ ۲.wav" -Value ([byte[]]::new(32000)) -AsByteStream # or it is known already, by its content
+          & $tool transcribe "$folder\جلسهٔ ۲.wav" --out "$folder\متن‌ها"
+          if ($LASTEXITCODE) { throw "transcribe failed with tinyasr" }
+          Get-Content "$folder\متن‌ها\جلسهٔ ۲.txt" -Encoding utf8
+          if ((Get-Item "$folder\متن‌ها\جلسهٔ ۲.txt").Length -lt 40) { throw "tinyasr wrote nothing" }
+          $env:TINYASR_X86 = 'avx2'; $env:TINYASR_INT_X86 = 'avx2'
+          & $tool check
+          Remove-Item "$env:DATA\tuning.json"
           & $tool panel --demo 2>$null
           if ($LASTEXITCODE -ne 2) { throw "The demo can be reached" }
           exit 0
@@ -118,6 +138,9 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: setup
-      - run: gh release create "$GITHUB_REF_NAME" Roonevis-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Roonevis ${GITHUB_REF_NAME#v}" --generate-notes
+      - uses: actions/download-artifact@v8.0.2 # the GPL asks us to offer the source next to the program
+        with:
+          name: source
+      - run: gh release create "$GITHUB_REF_NAME" Roonevis-Setup.exe tinyasr-source.zip --repo "$GITHUB_REPOSITORY" --title "Roonevis ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
