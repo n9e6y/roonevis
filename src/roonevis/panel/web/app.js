@@ -9,6 +9,7 @@ const chosen = () => (state.online.ready ? choice ?? state.place : "local");
 let credit = null; // asked when she opens the settings, not every second
 let lastPlace = ""; // the lines of the last choice, so they can move to the new one
 let reading = null;
+let choosing = false; // the list of models may be open
 let drawn = ""; // what is on screen now, so that we redraw only when something changed
 // Do something, then show the new state at once instead of waiting for the next second.
 async function act(work) {
@@ -893,22 +894,42 @@ async function askCredit() {
     drawn = "";
     draw();
 }
+// About, and new versions
+const update = () => act(async () => {
+    const w = say(), found = state.update;
+    if (!found.installs)
+        return api().open_link("releases"); // not the installed app
+    if (state.running || state.stopping)
+        return notice(w.updateNotNow);
+    const size = found.here ? [] : [w.megabytes(found.megabytes)];
+    if (await ask(w.updateTitle(found.version), size, w.updateText, w.updateYes, w.updateNo) && !(await api().update()))
+        notice(w.updateNotNow);
+});
+function aboutSection() {
+    const { version, author, newest, update: found } = state, w = say(), leads = { role: "link" };
+    const news = found && (found.part !== null ? w.updating(found.part) : found.failed ? w.updateFailed : w.newVersion(found.version));
+    return el("section", { class: "side about", "aria-label": w.aboutTitle }, el("div", { class: "row" }, el("h2", {}, w.aboutTitle), el("span", { class: "soft" }, w.version(version)), newest && el("span", { class: "soft" }, w.newest), news && el("p", { class: "last", role: "status" }, news), found?.part === null && link(found.failed ? w.retry : w.update, update, "", { "data-key": "update" })), el("div", { class: "row" }, el("p", {}, w.madeBy, " ", el("bdi", {}, link(author, () => act(() => api().open_link("author")), "inline", leads))), link(w.project, () => act(() => api().open_link("project")), "inline", leads), el("p", { class: "soft" }, w.thanks)));
+}
 // Settings
 function settingsScreen() {
-    const { local, online, folder, version, running, stopping } = state, w = say();
+    const { local, online, folder, running, stopping } = state, w = say();
     const section = (title, ...items) => el("section", { class: "side" }, el("h2", {}, title), items);
     const { download, download_failed } = local;
-    const models = el("div", { class: "row models", role: "radiogroup", "aria-label": w.speed }, local.models.map((m, n) => {
-        const name = n ? w.otherVersion : w.recommended;
-        return el("label", { class: "pick" }, el("input", { type: "radio", name: "model", checked: m.name === local.model, "data-key": `model-${m.name}`,
-            disabled: running || stopping || local.measuring || download !== null,
-            onchange: () => act(async () => {
+    // While the list may be open nothing is drawn, or it would close under her hand.
+    const open = () => { choosing = true; }, closed = () => { choosing = false; };
+    const models = el("span", { class: "choose" }, el("select", { id: "model", "aria-label": w.speed, "data-key": "model",
+        disabled: running || stopping || local.measuring || download !== null,
+        onpointerdown: open, onkeydown: open, onblur: closed,
+        onchange: (e) => {
+            const name = e.target.value;
+            closed();
+            act(async () => {
                 const half = state.files.filter((f) => started(f) && f.engine === "local").length;
-                if ((!half || await ask(w.modelTitle, [], w.modelText(half), w.modelYes, w.modelNo)) && !(await api().choose_model(m.name)))
+                if ((!half || await ask(w.modelTitle, [], w.modelText(half), w.modelYes, w.modelNo)) && !(await api().choose_model(name)))
                     notice(w.notNow);
                 drawn = "";
-            }) }), m.here ? name : `${name}${lang === "fa" ? "،" : ","} ${w.megabytes(m.megabytes)}`);
-    }));
+            });
+        } }, local.models.map((m, n) => el("option", { value: m.name, selected: m.name === local.model }, [m.title, !n && w.recommended, !m.here && w.megabytes(m.megabytes)].filter(Boolean).join(lang === "fa" ? "، " : ", ")))), icon(DOWN));
     const keyBox = el("input", { type: "password", id: "key", autocomplete: "off", dir: "ltr", "data-key": "key" });
     const saveKey = () => act(async () => {
         if (!(await api().save_key(keyBox.value)))
@@ -947,12 +968,13 @@ function settingsScreen() {
                 ? [el("p", {}, w.language.loading), el("p", {}, w.language.part(download)), models, el("div", {}, link(w.language.stop, () => act(() => api().stop_model())))]
                 : [el("p", {}, download_failed ? w.language.nextFailed : w.language.what), models, el("div", {}, link(w.language.download, () => act(() => api().get_model())))]), place("online", w.onlineTitle, "ElevenLabs Scribe v3", online.ready
             ? [el("p", { class: "thin" }, w.keySaved(online.service)), el("p", {}, w.onlineSound(online.service)), el("div", {}, link(w.forgetKey, () => act(async () => { await api().forget_key(); credit = null; })))]
-            : [el("label", { htmlFor: "key" }, w.keyLabel), keyBox, el("div", {}, link(w.saveKey, saveKey))]), section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, chooseFolder))), section(w.credit, money())),
-        bar([el("p", {}, w.placeNote), el("span", { class: "soft last" }, w.version(version))], button(w.toList, () => go("list"), "main", { "data-key": "go" }))];
+            : [el("label", { htmlFor: "key" }, w.keyLabel), keyBox, el("div", {}, link(w.saveKey, saveKey))]), section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, chooseFolder))), section(w.credit, money()), aboutSection()),
+        bar(el("p", {}, w.placeNote), button(w.toList, () => go("list"), "main", { "data-key": "go" }))];
 }
 // Drawing
 function go(where) {
     view = where;
+    choosing = false;
     if (where !== "read") {
         sound.pause();
         saveEdits();
@@ -978,6 +1000,9 @@ function drawTop() {
     $("places").setAttribute("aria-label", w.sections);
     $("demo").textContent = w.demo;
     $("demo").hidden = !state.demo;
+    $("news").textContent = w.news;
+    $("news").hidden = !state.update;
+    $("news").onclick = () => { go("settings"); document.querySelector(".about")?.scrollIntoView(); };
     const places = [["list", w.recordings], ["guide", w.guide], ["settings", w.settings]];
     $("places").replaceChildren(...places.map(([where, text]) => el("button", { type: "button", "data-key": `go-${where}`,
         "aria-current": view === where || (view === "read" && where === "list") ? "page" : null, onclick: () => go(where) }, text)));
@@ -992,7 +1017,7 @@ function draw() {
     if (key === drawn)
         return;
     // Don't take a field away while she is typing in it.
-    if (view === "settings" && drawn && document.activeElement?.matches("#key"))
+    if (view === "settings" && drawn && (choosing || document.activeElement?.matches("#key")))
         return;
     drawn = key;
     const focus = document.activeElement?.dataset?.key;

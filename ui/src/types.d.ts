@@ -32,11 +32,14 @@ interface PanelState {
   hold: { kind: Trouble; engine: Engine; file?: number } | null;
   recent: string;
   battery: boolean;
-  local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; title: string; models: { name: string; megabytes: number; here: boolean }[] };
+  local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; title: string; models: { name: string; title: string; megabytes: number; here: boolean }[] };
   online: { ready: boolean; service: Service; speed: number; price: number; spent: number };
   place: Engine; // selected first when there is something to write
   folder: string;
   home: string;
+  author: string;
+  newest: boolean; // we looked, and there was nothing newer. False also means: not known, for example without internet.
+  update: { version: string; megabytes: number; part: number | null; failed: boolean; here: boolean; installs: boolean } | null;
 }
 
 interface Run { text: string; at: number | null; reason: Reason | null }
@@ -91,6 +94,8 @@ interface PanelApi {
   get_model(): Promise<void>;
   stop_model(): Promise<void>;
   measure(): Promise<void>;
+  open_link(what: "author" | "project" | "releases"): Promise<void>; // in her own browser
+  update(): Promise<boolean>; // false: not in the middle of work
 }
 
 interface Window {

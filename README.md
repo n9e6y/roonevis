@@ -2,7 +2,9 @@
 
 # Roonevis (رونویس)
 
-A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the whole window is in Persian, and one setup file prepares everything.
+A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the window speaks Persian or English, and one setup file prepares everything.
+
+Made by [n9e6y](https://n9e6y.com).
 
 Recordings are transcribed on your own computer. You can also choose an online service, one run at a time.
 
@@ -14,13 +16,15 @@ Recordings are transcribed on your own computer. You can also choose an online s
 - **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک. You can correct a text yourself, right where you read it, go back to the first version at any time, and save it as Word or PDF. A PDF needs Edge or Chrome on the computer.
 - **Your recordings are only read.** They are never changed, moved or deleted.
 - **Stopping is safe.** Work is saved every few seconds, so after a crash or a power cut it continues where it was.
-- **Private by default.** Recordings leave your computer only if you choose online.
+- **Private by default.** Recordings leave your computer only if you choose online. By itself, the app only asks GitHub whether there is a new version. That question says nothing about you or your recordings.
 
 ## Install it on Windows
 
-Download [Roonevis-Setup.exe](https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe), open it and press «نصب». It needs 64-bit Windows 10 or 11 and no administrator password.
+Download [Roonevis-Setup.exe](https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe), open it, choose Persian or English, and press «نصب» (Install). It needs 64-bit Windows 10 or 11 and no administrator password.
 
-During setup it downloads two speech models (174 MB) from their makers' pages, [Shenava](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), and checks that they are the right ones. After that, the app works without internet. If the download fails, you can finish the setup and get them later, inside the app. The settings let you choose between the two.
+During setup it downloads two speech models (174 MB) from their makers' pages, [Shenava](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), and checks that they are the right ones. After that, the app works without internet. If the download fails, you can finish the setup and get them later, inside the app. TinyASR is used unless you choose Shenava in the settings. Nothing else has to be installed.
+
+When there is a new version, the app says so at the top of the window. One click downloads it, checks it, installs it and opens the app again. Your texts, list and settings stay.
 
 The file has no paid certificate, so Windows may say "Windows protected your PC". If you got it from the link above, choose "More info" and "Run anyway".
 
@@ -39,7 +43,7 @@ uv run roonevis panel --demo
 
 Demo mode opens the real window with pretend engines. It needs no model and no key, and every recording gets the same sample text. To see your own recording there, put it in `bench/audio/`, download the model (below) and run `uv run python bench/sample.py`. It stays on your computer.
 
-To transcribe for real, download the speech model once (about 136 MB), then open the app:
+To transcribe for real, download the speech model once (at most 136 MB), then open the app:
 
 ```
 uv run roonevis get-model            # --list shows the others it can use
@@ -55,7 +59,7 @@ uv run roonevis check
 
 `check` describes your computer and measures how fast it can transcribe.
 
-The second model, TinyASR, runs on an engine that you build once. This needs git and [Rust](https://rustup.rs). Without it, the app offers only Shenava.
+The recommended model, TinyASR, runs on an engine that you build once. This needs git and [Rust](https://rustup.rs). Without it, a copy from the source uses Shenava. The Windows setup already contains the engine.
 
 ```
 uv run python native/tinyasr/build.py
@@ -66,7 +70,7 @@ uv run roonevis get-model tinyasr
 
 | | On this computer | Online |
 |---|---|---|
-| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), or [TinyASR](https://github.com/dkaraush/tinyasr) | [ElevenLabs](https://elevenlabs.io) Scribe v3, directly or through [OpenRouter](https://openrouter.ai/elevenlabs/scribe-v3) |
+| Engine | [TinyASR](https://github.com/dkaraush/tinyasr), or [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [ElevenLabs](https://elevenlabs.io) Scribe v3, directly or through [OpenRouter](https://openrouter.ai/elevenlabs/scribe-v3) |
 | Cost | Free | About $0.20 per hour of audio (December 2026) |
 | Internet | Only to download the model | Needed |
 | Your recording | Stays on your computer | Is sent to ElevenLabs, with an OpenRouter key by way of OpenRouter |

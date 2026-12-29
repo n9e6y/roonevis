@@ -66,8 +66,17 @@ def open_panel(folder: Path, demo: bool = False) -> int:
 
     saving = threading.Thread(target=finish_typing, daemon=True)
     window.events.closing += before_closing
+    api._close = finish_typing
+    if not demo:
+        threading.Thread(target=api._keep_looking, daemon=True).start()
     webview.start()
     lock.release()  # she may open the window again while the worker finishes
     # Let the worker save its piece, or receive an answer that is already paid for.
     api._runner.finish()
+    if api._setup:  # only now: the setup replaces the files that the worker uses
+        try:
+            system.run_setup(api._setup)
+        except OSError as error:
+            log.warning("the setup of the new version did not start: %s", error)
+            system.tell("نسخهٔ تازه نصب نشد. رونویس را دوباره باز کنید. همه‌چیز سر جایش است.")
     return 0

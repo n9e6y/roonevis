@@ -36,11 +36,15 @@ def test_only_what_works_here_is_offered(tmp_path, monkeypatch):
     store = Store(tmp_path)
     store.set("local_model", "tinyasr")
     monkeypatch.setattr(tinyasr, "LIBRARY", Path(__file__))
-    assert models.offered() == [Tuning().local_model, "tinyasr"]
+    assert models.offered() == ["tinyasr", "shenava-transducer"], "the recommended one first"
     assert models.chosen(store, Tuning()).local_model == "tinyasr"
+    store.set("local_model", "shenava-transducer")
+    assert models.chosen(store, Tuning()).local_model == "shenava-transducer", "her choice wins"
+    store.set("local_model", None)
     monkeypatch.setattr(tinyasr, "LIBRARY", tmp_path / "none")
     assert models.offered() == ["shenava-transducer"]
     assert models.chosen(store, Tuning()).local_model == "shenava-transducer"
+    assert models.chosen(store, Tuning(local_model="shenava")).local_model == "shenava", "the builder's own, from tuning.json"
     store.set("local_model", "shenava")  # an earlier version offered it
     assert models.chosen(store, Tuning()).local_model == "shenava-transducer"
 

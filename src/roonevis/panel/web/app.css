@@ -54,6 +54,8 @@ svg { display: block; fill: none; }
 .places [aria-current]::before, .tongue [aria-pressed="true"]::before, .versions [aria-pressed="true"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 .demo { margin-inline-start: auto; color: var(--soft); font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .demo[hidden] + .tongue { margin-inline-start: auto; }
+.news { flex: none; min-height: 44px; margin-inline-start: auto; border-bottom: 1px solid currentColor; }
+.news:not([hidden]) ~ .demo, .news:not([hidden]) ~ .tongue { margin-inline-start: 0; }
 .strip { flex: none; min-height: 54px; padding-block: 8px; background: var(--ink); color: var(--paper); display: flex; align-items: center; gap: 16px; }
 
 main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -195,7 +197,7 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 
 /* Settings */
 .settings { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template: minmax(min-content, 1fr) minmax(min-content, 1fr) / repeat(2, minmax(0, 1fr)); }
-.settings section { min-width: 0; padding-block: 34px 14px; display: flex; flex-direction: column; gap: 10px; }
+.settings section { min-width: 0; padding-block: 24px 10px; display: flex; flex-direction: column; gap: 10px; }
 .settings section:nth-child(even) { border-inline-start: 1px solid var(--ink); }
 .settings section:nth-child(n + 3) { border-top: 1px solid var(--ink); }
 .settings h2 { font-size: 20px; font-weight: 400; line-height: 1.5; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; }
@@ -204,10 +206,15 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .settings h2 .soft { font-size: 17px; font-weight: 300; }
 .settings .path { align-self: flex-start; max-width: 100%; font-size: 28px; font-weight: 200; line-height: 1.5; }
 .settings .thin { font-size: 26px; font-weight: 200; }
-.settings .time { --big: 92px; }
-.models { gap: 4px 26px; }
-.models .pick { min-height: 44px; font-size: 19px; cursor: pointer; }
-.models .pick:has(:disabled) { cursor: default; color: var(--soft); }
+.settings .about { grid-column: 1 / -1; padding-block: 8px; gap: 0; }
+.about .row { min-height: 48px; gap: 0 28px; }
+.about .soft { font-size: 17px; }
+.text.inline { min-height: 44px; border: 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px; }
+.settings .time { --big: 76px; }
+.choose { position: relative; display: inline-flex; align-self: flex-start; align-items: center; max-width: 100%; }
+.choose select { appearance: none; font: inherit; font-size: 19px; color: inherit; min-width: 260px; max-width: 100%; min-height: 48px; padding-block: 0; padding-inline: 16px 46px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); cursor: pointer; }
+.choose select:disabled { cursor: default; color: var(--soft); border-color: var(--faint); opacity: 1; }
+.choose .icon { position: absolute; inset-inline-end: 16px; pointer-events: none; }
 .settings #key { width: 100%; max-width: 460px; min-height: 52px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); font-size: 19px; }
 
 /* Guide */
@@ -269,7 +276,7 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
   .why { padding-inline-start: 20px; gap: 14px; font-size: 17px; }
   .reading { grid-template-columns: minmax(0, 1fr) 290px; }
   .reading h1 { font-size: 30px; }
-  .settings section { padding-block: 18px 8px; gap: 6px; }
+  .settings section { padding-block: 12px 6px; gap: 4px; }
   .settings .time { --big: 64px; }
   .settings .path, .guide .path, .sample { font-size: 21px; }
   .settings .thin { font-size: 21px; }

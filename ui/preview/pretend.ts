@@ -31,13 +31,15 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
 
   const fresh = (): PanelState => ({
     version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
-    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "shenava-transducer", title: "Shenava",
-      models: [{ name: "shenava-transducer", megabytes: 136, here: true }, { name: "tinyasr", megabytes: 38, here: false }] },
+    local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "tinyasr", title: "TinyASR",
+      models: [{ name: "tinyasr", title: "TinyASR", megabytes: 38, here: true }, { name: "shenava-transducer", title: "Shenava", megabytes: 136, here: false }] },
     online: { ready: true, service: "elevenlabs", speed: 40, price: 0.2, spent: 1.35 },
     place: "local",
-    folder: window.folder ?? "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
+    folder: window.folder ?? "C:\\Users\\Saa\\Documents\\roonevis", home: "C:\\Users\\Saa\\AppData\\Local\\Roonevis",
+    author: "n9e6y", newest: true, update: null,
   });
 
+  const newer: NonNullable<PanelState["update"]> = { version: "0.5.0", megabytes: 48, part: null, failed: false, here: false, installs: true };
   const moments: Record<string, () => Partial<PanelState>> = {
     "Start": () => ({}),
     "Ready": () => ({ files: list() }),
@@ -63,6 +65,9 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     "60 being written": () => ({ files: Array.from({ length: 60 }, (_, i) => recording(i, i < 3 ? finished : i === 3 ? { state: "writing", progress: 0.3 } : {})), running: true }),
     "All done": () => ({ files: list(finished, finished, finished, finished, finished, finished) }),
     "One failed": () => ({ files: list(finished, finished, { state: "failed", error: "broken" }, finished, finished, finished) }),
+    "New version": () => ({ files: list(finished), newest: false, update: { ...newer } }),
+    "New version, no internet": () => ({ files: list(finished), newest: false, update: { ...newer, failed: true } }),
+    "New version, while writing": () => ({ files: list(finished, { state: "writing", progress: 0.42 }), running: true, newest: false, update: { ...newer, here: true } }),
     "60 recordings, long names": () => ({ files: Array.from({ length: 60 }, (_, i) => recording(i, { ...(i < 9 ? finished : {}), ...(i === 2 ? { name: "Voice recording 2026-11-14 physics second term, extra session with questions from the whole class (copy)" } : {}) })) }),
   };
 
@@ -75,6 +80,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       local.download += 0.08;
       if (local.download >= 1) { Object.assign(local, { download: null, ready: true, speed: 30 }); local.models.find((m) => m.name === local.model)!.here = true; }
     }
+    if (now.update && now.update.part !== null && (now.update.part += 0.08) >= 1) { now.update.part = null; now.update.here = true; onlyHere("nothing was installed"); }
     if (!now.running || now.hold) return;
     let busy = files.find((f) => f.state === "writing");
     if (!busy) {
@@ -220,6 +226,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     forget_key: async () => { now.online.ready = false; },
     get_model: async () => { now.local.download = 0; },
     stop_model: async () => { now.local.download = null; },
+    open_link: async (what) => { onlyHere(`no page was opened (${what})`); },
+    update: async () => { if (now.running) return false; Object.assign(now.update!, { part: 0, failed: false }); return true; },
     measure: async () => { now.local.measuring = true; setTimeout(() => (now.local.measuring = false), 2000); },
   } };
 

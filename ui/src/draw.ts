@@ -42,7 +42,7 @@ function svg(viewBox: string, shapes: [string, Record<string, string | number>][
   return picture;
 }
 
-const TICK = "M2 7.5l3.5 3.5L12 3.5", ONWARD = "M13 7H1.5M6 2.5L1.5 7L6 11.5", PLUS = "M7 0v14M0 7h14", CROSS = "M1 1l12 12M13 1L1 13";
+const TICK = "M2 7.5l3.5 3.5L12 3.5", ONWARD = "M13 7H1.5M6 2.5L1.5 7L6 11.5", PLUS = "M7 0v14M0 7h14", CROSS = "M1 1l12 12M13 1L1 13", DOWN = "M2 4.5l5 5l5-5";
 const PENCIL = "M1.5 12.5l.8-3.2L10 1.6l2.4 2.4l-7.7 7.7zM8.4 3.2l2.4 2.4", BIN = "M1.5 3.5h11M5 3.5v-2h4v2M3 3.5l.7 9h6.6l.7-9M5.8 6v4M8.2 6v4";
 const STATUS = {
   done: TICK, now: "M1 7h2l2-5 3 10 2-5h3", wait: "M7 1a6 6 0 1 0 .01 0M7 3.5V7l2.5 1.5",

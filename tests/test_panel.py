@@ -126,7 +126,7 @@ def test_the_download_can_be_stopped_and_leaves_no_half_file(api, tmp_path, monk
         assert time.monotonic() < until
         time.sleep(0.02)
     assert not api.state()["local"]["download_failed"]  # she stopped it. That isn't a failure.
-    assert not list((tmp_path / "models" / "shenava-transducer").iterdir())
+    assert not list((tmp_path / "models" / api._tuning.local_model).iterdir())
 
 
 def test_the_speed_of_another_model_is_forgotten(api, tmp_path):

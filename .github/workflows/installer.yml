@@ -1,4 +1,4 @@
-# Builds Roonevis-Setup.exe and tries it on another Windows: install, write a recording without internet, open, uninstall.
+# Builds Roonevis-Setup.exe and tries it on another Windows: install, write a recording without internet, open, update, uninstall.
 # A tag like v0.2.0 also puts it on the releases page. The speech models are never in it: setup fetches them from their makers.
 name: Installer
 on:
@@ -46,10 +46,13 @@ jobs:
           name: setup
       - name: What she sees first
         run: |
-          $setup = Start-Process ./Roonevis-Setup.exe -PassThru
-          Start-Sleep 8
-          ./installer/picture.ps1 setup.png
-          taskkill /T /F /PID $setup.Id
+          foreach ($see in @('language', ''), @('setup-fa', '/LANG=fa'), @('setup-en', '/LANG=en')) {
+            $more = if ($see[1]) { @{ ArgumentList = $see[1] } } else { @{} }
+            $setup = Start-Process ./Roonevis-Setup.exe -PassThru @more
+            Start-Sleep 8
+            ./installer/picture.ps1 "$($see[0]).png"
+            taskkill /T /F /PID $setup.Id
+          }
       - name: Install without a question
         run: |
           $done = Start-Process ./Roonevis-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$PWD\install.log" -Wait -PassThru
@@ -59,6 +62,7 @@ jobs:
           if (!(Test-Path "$env:DATA\models\tinyasr\fa.tzf.gz")) { throw "The second model did not arrive" }
           if (!(Test-Path "$env:APP\_internal\licences\tinyasr\LICENSE")) { throw "The GPL is missing" }
           if ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk).Count -lt 1) { throw "No picture on the desktop" }
+          if ((Get-Content "$env:DATA\language" -Raw) -ne 'fa') { throw "Persian does not come first" }
           "{0:N0} MB installed" -f ((Get-ChildItem $env:APP -Recurse | Measure-Object Length -Sum).Sum / 1MB)
       - name: Speak a recording
         shell: powershell
@@ -82,18 +86,19 @@ jobs:
           & $tool transcribe "$folder\جلسهٔ ۱.wav" --out "$folder\متن‌ها"
           if ($LASTEXITCODE) { throw "transcribe failed" }
           Get-Content "$folder\متن‌ها\جلسهٔ ۱.txt" -Encoding utf8
-          # The same with the other model. Then its speed with only what a processor from 2015 can do.
-          Set-Content "$env:DATA\tuning.json" '{"local_model": "tinyasr"}'
+          if ((Get-Item "$folder\متن‌ها\جلسهٔ ۱.txt").Length -lt 40) { throw "It wrote nothing" }
+          # Its speed with only what a processor from 2015 can do. Then the same with the other model.
+          $env:TINYASR_X86 = 'avx2'; $env:TINYASR_INT_X86 = 'avx2'
           & $tool check
-          if ($LASTEXITCODE) { throw "check failed with tinyasr" }
+          Set-Content "$env:DATA\tuning.json" '{"local_model": "shenava-transducer"}'
+          & $tool check
+          if ($LASTEXITCODE) { throw "check failed with shenava" }
           Copy-Item "$folder\جلسهٔ ۱.wav" "$folder\جلسهٔ ۲.wav"
           Add-Content "$folder\جلسهٔ ۲.wav" -Value ([byte[]]::new(32000)) -AsByteStream # or it is known already, by its content
           & $tool transcribe "$folder\جلسهٔ ۲.wav" --out "$folder\متن‌ها"
-          if ($LASTEXITCODE) { throw "transcribe failed with tinyasr" }
+          if ($LASTEXITCODE) { throw "transcribe failed with shenava" }
           Get-Content "$folder\متن‌ها\جلسهٔ ۲.txt" -Encoding utf8
-          if ((Get-Item "$folder\متن‌ها\جلسهٔ ۲.txt").Length -lt 40) { throw "tinyasr wrote nothing" }
-          $env:TINYASR_X86 = 'avx2'; $env:TINYASR_INT_X86 = 'avx2'
-          & $tool check
+          if ((Get-Item "$folder\متن‌ها\جلسهٔ ۲.txt").Length -lt 40) { throw "shenava wrote nothing" }
           Remove-Item "$env:DATA\tuning.json"
           & $tool panel --demo 2>$null
           if ($LASTEXITCODE -ne 2) { throw "The demo can be reached" }
@@ -105,12 +110,44 @@ jobs:
           ./installer/picture.ps1 app.png
           if (!(Get-Process Roonevis -ErrorAction SilentlyContinue)) { throw "The app closed by itself" }
           Get-Content "$env:DATA\logs\*" -ErrorAction SilentlyContinue | Select-Object -Last 20
-      - name: Install over it while it is open
+      - name: Install over it while it is open, in English
         run: |
-          $done = Start-Process ./Roonevis-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$PWD\again.log" -Wait -PassThru
+          $done = Start-Process ./Roonevis-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANG=en',"/LOG=$PWD\again.log" -Wait -PassThru
           if ($done.ExitCode) { throw "Setup ended with $($done.ExitCode)" }
           if (Select-String -Path again.log -Pattern 'Downloading temporary file') { throw "It downloaded the model again" }
           & "$env:APP\roonevis-tool.exe" --version
+          if ((Get-Content "$env:DATA\language" -Raw) -ne 'en') { throw "The language did not reach the app" }
+          $icons = (Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk).BaseName
+          if ($icons -notcontains 'Roonevis' -or $icons -contains 'رونویس') { throw "The icons are: $icons" }
+      - name: Update from inside the app
+        # A pretend releases page with this same setup under a higher number. An updater that fails can't be repaired by an update.
+        env:
+          ROONEVIS_UPDATES: http://127.0.0.1:8123/latest.json
+        run: |
+          Get-NetFirewallRule -DisplayName "No internet*" | Remove-NetFirewallRule
+          New-Item -ItemType Directory page | Out-Null
+          Copy-Item Roonevis-Setup.exe page
+          $setup = @{ name = 'Roonevis-Setup.exe'; size = (Get-Item Roonevis-Setup.exe).Length
+            digest = 'sha256:' + (Get-FileHash Roonevis-Setup.exe).Hash.ToLower(); browser_download_url = 'http://127.0.0.1:8123/Roonevis-Setup.exe' }
+          @{ tag_name = 'v99.0.0'; assets = @($setup) } | ConvertTo-Json -Depth 4 | Set-Content page/latest.json
+          Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','page'
+          Start-Process "$env:APP\Roonevis.exe"
+          Start-Sleep 20
+          ./installer/picture.ps1 news.png
+          $before = (Get-Process Roonevis).Id
+          & "$env:APP\roonevis-tool.exe" update
+          if ($LASTEXITCODE) { throw "The update did not start" }
+          foreach ($n in 1..60) {
+            Start-Sleep 2
+            $now = Get-Process Roonevis -ErrorAction SilentlyContinue | Where-Object Id -NotIn $before
+            if ($now) { break }
+          }
+          Start-Sleep 10
+          ./installer/picture.ps1 updated.png
+          Get-ChildItem $env:TEMP -Filter 'Setup Log*' | Sort-Object LastWriteTime | Select-Object -Last 1 | Copy-Item -Destination update.log
+          if (!$now -or (Get-Process -Id $now[0].Id -ErrorAction SilentlyContinue) -eq $null) { throw "The app did not come back" }
+          if (Get-Process Roonevis | Where-Object Id -In $before) { throw "The old app is still open" }
+          if (Select-String -Path update.log -Pattern 'Downloading temporary file') { throw "It downloaded the model again" }
       - name: Uninstall
         run: |
           Stop-Process -Name Roonevis -Force -ErrorAction SilentlyContinue

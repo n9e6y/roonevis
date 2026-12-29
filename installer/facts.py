@@ -1,4 +1,4 @@
-"""Tells the setup program what the app already knows: its version, and where the speech models come from.
+"""Tells the setup program what the app already knows: its version, who made it, and where the speech models come from.
 
 The models are not in our installer and not on our GitHub. Setup fetches them from their makers' pages, with the same
 fixed versions and checksums that the app itself uses.
@@ -6,7 +6,7 @@ fixed versions and checksums that the app itself uses.
 
 from pathlib import Path
 
-from roonevis import __version__
+from roonevis import AUTHOR, AUTHOR_LINK, PROJECT_LINK, __version__
 from roonevis.engines import models
 
 
@@ -15,6 +15,9 @@ def facts() -> dict[str, str]:
     return {
         "facts.iss": "\n".join([
             f'#define AppVersion "{__version__}"',
+            f'#define Author "{AUTHOR}"',
+            f'#define AuthorLink "{AUTHOR_LINK}"',
+            f'#define ProjectLink "{PROJECT_LINK}"',
             f'#define ModelBytes "{sum(model.size for _, model in wanted)}"', ""]),
         "files.iss": "\n".join([
             f'Source: "{{tmp}}\\{file}"; DestDir: "{folder}"; Flags: external ignoreversion skipifsourcedoesntexist'

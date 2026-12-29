@@ -3,6 +3,7 @@
 The panel asks for `state()` once a second and draws it. All other methods are her actions.
 No method here changes a recording, and none sends a recording anywhere except `start`, `settle`,
 `resume` and `write_again`, for what she chose online. `credit` asks the service what is left on the key.
+By itself the app only asks GitHub whether there is a new version (`updates.py`).
 """
 
 import json
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, audio, editing, engines, export, output, system, tuning
+from .. import AUTHOR, AUTHOR_LINK, PROJECT_LINK, __version__, audio, editing, engines, export, output, system, tuning, updates
 from ..audio import AudioError
 from ..engines import EngineError, models
 from ..model import Mark, Word, from_rows
@@ -27,6 +28,8 @@ log = logging.getLogger("roonevis")
 SOUNDS = {".mp3", ".m4a", ".wav", ".ogg", ".opus", ".flac", ".aac", ".wma", ".amr", ".3gp", ".mp4", ".mkv", ".mov",
           ".webm", ".avi", ".m4b", ".aif", ".aiff"}
 ONLINE_SPEED = 30.0  # times real time, until we have measured one
+LINKS = {"author": AUTHOR_LINK, "project": PROJECT_LINK, "releases": f"{PROJECT_LINK}/releases/latest"}
+LOOK_AGAIN, LOOK_AGAIN_OFFLINE = 24 * 3600, 10 * 60  # seconds
 
 
 def pick_out(words: list[Word], marks: list[Mark]) -> list[dict]:
@@ -66,6 +69,13 @@ class Api:
         self._download_unwanted = False
         self._measuring = False
         self._service: str | None = None  # whose key we have, "" for none, None before we looked
+        self._first_language = self._language_of_setup()
+        self._update: updates.Update | None = None
+        self._newest = False  # we looked, and there was nothing newer
+        self._arriving: float | None = None  # how much of the new version is here
+        self._update_failed = False
+        self._setup: Path | None = None  # run this when the window is closed
+        self._close = lambda: None  # set by the app
 
     def _use_model(self) -> None:
         self._tuning = models.chosen(self._store, tuning.load(self._folder))
@@ -86,19 +96,22 @@ class Api:
         if ready and speed is None and not self._measuring and not store.get("running", False):
             self.measure()
         return {
-            "version": __version__, "demo": self._demo, "language": store.get("language", "fa"), "files": files,
+            "version": __version__, "demo": self._demo, "language": store.get("language", self._first_language), "files": files,
             "running": store.get("running", False), "stopping": self._runner.alive() and not store.get("running"),
             "hold": store.get("hold"), "recent": self._recent(files), "battery": system.on_battery(),
             "local": {"ready": ready, "speed": speed, "measuring": self._measuring, "download": self._download,
                       "download_failed": self._download_failed, "model": self._tuning.local_model,
                       "title": models.TITLES.get(self._tuning.local_model, self._tuning.local_model),
-                      "models": [{"name": name, "megabytes": round(models.package(name).size / 1e6),
+                      "models": [{"name": name, "title": models.TITLES[name], "megabytes": round(models.package(name).size / 1e6),
                                   "here": self._demo or models.package(name).installed(self._folder / "models" / name)}
                                  for name in models.offered()]},
             "online": {"ready": self._demo or bool(self._whose_key()), "service": self._whose_key() or "elevenlabs", "speed": store.get("online_speed", ONLINE_SPEED),
                        "price": 0.20, "spent": store.spent()},
             "place": store.get("place", "local"),
             "folder": str(self._text_folder()), "home": str(self._folder),
+            "author": AUTHOR, "newest": self._newest, "update": self._update and {
+                "version": self._update.version, "megabytes": round(self._update.setup.size / 1e6), "part": self._arriving,
+                "failed": self._update_failed, "here": self._update.here(self._folder), "installs": updates.installs()},
         }
 
     def _describe(self, file, written: bool, only: list[int] | None) -> dict:
@@ -121,7 +134,7 @@ class Api:
         return " ".join(words[-24:])
 
     def _text_folder(self) -> Path:
-        return Path(self._store.get("text_folder") or system.documents_folder() / "رونویس")
+        return Path(self._store.get("text_folder") or system.texts_folder())
 
     def _whose_key(self) -> str:
         if self._service is None:
@@ -391,6 +404,14 @@ class Api:
 
     # Settings
 
+    def _language_of_setup(self) -> str:
+        """The setup asked for a language. The menus begin with it, until she chooses one here."""
+        try:
+            said = (self._folder / "language").read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            return "fa"
+        return said if said in ("fa", "en") else "fa"
+
     def set_language(self, language: str) -> None:
         """The language of the menus. Transcripts are Persian and stay as they are."""
         if language not in ("fa", "en"):
@@ -461,6 +482,59 @@ class Api:
     def forget_key(self) -> None:
         engines.forget_key()
         self._service = None
+
+    # About, and new versions
+
+    def open_link(self, what: str) -> None:
+        """Only our own links, by name: the page can't send her anywhere else."""
+        if what not in LINKS:
+            raise ValueError(what)
+        system.open_link(LINKS[what])
+
+    def _keep_looking(self) -> None:
+        """For as long as the window is open. Without internet it asks again a little later."""
+        updates.clean(self._folder)
+        while True:
+            time.sleep(LOOK_AGAIN if self._look() else LOOK_AGAIN_OFFLINE)
+
+    def _look(self) -> bool:
+        try:
+            self._update = updates.newest()
+        except OSError as error:
+            log.info("no answer about a new version: %s", error)
+            return False
+        self._newest = self._update is None
+        return True
+
+    def _at_work(self) -> bool:
+        return self._store.get("running", False) or self._runner.alive() or self._download is not None
+
+    def update(self) -> bool:
+        """Fetch the new version, close the window and install it. False in the middle of work: that goes first."""
+        update = self._update
+        if update is None or self._arriving is not None:
+            return True
+        if self._at_work():
+            return False
+        self._arriving, self._update_failed = 0.0, False
+
+        def progress(part: float) -> None:
+            self._arriving = part
+
+        def work() -> None:
+            try:
+                setup = updates.fetch(update, self._folder, progress)
+                if not self._at_work():  # or she started something meanwhile, and presses again afterwards
+                    self._setup = setup
+                    self._close()
+            except OSError as error:
+                log.warning("the new version did not arrive: %s", error)
+                self._update_failed = True
+            finally:
+                self._arriving = None
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
 
     # Getting the local engine ready
 

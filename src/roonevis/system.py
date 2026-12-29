@@ -41,6 +41,11 @@ def documents_folder() -> Path:
     return Path.home() / "Documents"
 
 
+def texts_folder() -> Path:
+    """Where the texts go until she chooses another folder."""
+    return documents_folder() / "roonevis"
+
+
 @contextlib.contextmanager
 def awake():
     """Stop Windows from falling asleep by itself. Closing the lid still sleeps."""
@@ -147,6 +152,21 @@ def open_file(path: Path) -> None:
         os.startfile(path)
     else:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
+def open_link(address: str) -> None:
+    """In her own browser."""
+    import webbrowser
+
+    webbrowser.open(address)
+
+
+def run_setup(setup: Path) -> None:
+    """Install over this app without a question, and open it again (`Updating` in setup.iss). We must end right after."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.SetDllDirectoryW(None)  # what PyInstaller set for us must not reach the setup, nor the new version it opens
+    clean = {name: value for name, value in os.environ.items() if not name.upper().startswith("_PYI")}
+    subprocess.Popen([str(setup), "/SILENT", "/NORESTART", "/LOG", "/UPDATE=1"], env=clean, cwd=setup.parent)
 
 
 def show_in_folder(path: Path) -> None:

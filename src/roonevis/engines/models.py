@@ -8,7 +8,7 @@ from . import shenava, tinyasr
 from .package import Package
 
 MODELS: dict[str, Package] = {**shenava.MODELS, "tinyasr": tinyasr.PACKAGE}
-TITLES = {"shenava-transducer": "Shenava", "tinyasr": "TinyASR"}  # the ones the settings offer
+TITLES = {"tinyasr": "TinyASR", "shenava-transducer": "Shenava"}  # the ones the settings offer
 
 
 def offered() -> list[str]:
@@ -18,9 +18,14 @@ def offered() -> list[str]:
 
 
 def chosen(store, tuning: Tuning) -> Tuning:
-    """What was picked in the settings wins over tuning.json. A choice we no longer offer counts as none."""
+    """What was picked in the settings wins over tuning.json. A choice we no longer offer counts as none.
+
+    A copy of the source without TinyASR's library uses Shenava.
+    """
     name = store.get("local_model")
-    return replace(tuning, local_model=name) if name in offered() else tuning
+    if name not in offered():
+        name = tuning.local_model if tuning.local_model not in TITLES or tuning.local_model in offered() else offered()[0]
+    return replace(tuning, local_model=name)
 
 
 def package(name: str) -> Package:

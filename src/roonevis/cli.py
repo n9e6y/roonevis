@@ -120,6 +120,21 @@ def get_model(args) -> int:
     return 0
 
 
+def update(args) -> int:
+    """What the button in the settings does, without the window."""
+    from . import updates
+
+    found = updates.newest()
+    if not found:
+        print(f"{__version__} is the newest version")
+        return 0
+    setup = updates.fetch(found, system.data_folder(), lambda part: print(f"\r{part:.0%}", end="", flush=True))
+    print(f"\n{found.version}: {setup}")
+    if updates.installs():
+        system.run_setup(setup)
+    return 0
+
+
 def key(args) -> int:
     from . import engines
 
@@ -157,6 +172,7 @@ def main() -> int:
     one.add_argument("name", nargs="?", help="another model than the one the app uses")
     one.add_argument("--list", action="store_true", help="show the models the app can use")
     one.set_defaults(run=get_model)
+    commands.add_parser("update", help="download the newest version, and install it over an installed app").set_defaults(run=update)
     one = commands.add_parser("key", help="save the online key in the system's key store")
     one.add_argument("--forget", action="store_true")
     one.set_defaults(run=key)

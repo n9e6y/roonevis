@@ -288,7 +288,7 @@ class Worker:
     def finish(self, file, engine: str, words, levels, duration, seams, damaged) -> None:
         id = file["id"]
         marks = checks.all_marks(words, levels, duration, seams, damaged, self.tuning)
-        folder = Path(self.store.get("text_folder") or system.documents_folder() / "رونویس")
+        folder = Path(self.store.get("text_folder") or system.texts_folder())
         file = self.store.file(id)
         data = output.as_text(output.paragraphs(words, self.tuning)).encode()
         ours = (file["text_path"], file["text_digest"]) if file["text_path"] else None

@@ -131,8 +131,8 @@ def test_real_library(tmp_path, monkeypatch, name, tiny):
     assert engine.hear(np.zeros(3200, np.float32), 0.0) == []
 
 
-def test_the_app_uses_the_transducer_and_others_are_optional():
-    assert Tuning().local_model == "shenava-transducer"
+def test_the_app_uses_tinyasr_and_every_model_has_a_fixed_version():
+    assert Tuning().local_model == "tinyasr"
     assert all(len(checksum) == 64 for p in ALL.values() for _, checksum in p.files.values())
     assert all("/resolve/main/" not in p.source for p in ALL.values()), "a fixed version, not the newest one"
 
