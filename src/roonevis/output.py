@@ -40,8 +40,13 @@ def as_text(parts: list[list[Word]]) -> str:
     return "\n\n".join(lines(parts)) + "\n"
 
 
-def _digest(data: bytes) -> str:
+def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def untouched(path: Path, ours: str) -> bool:
+    """Still what we wrote. `ours` is its fingerprint, or two of them if we may have been stopped between two texts."""
+    return path.exists() and digest(path.read_bytes()) in ours.split()
 
 
 def write(data: bytes, folder: Path, stem: str, ours: tuple[str, str] | None = None, ending: str = ".txt") -> tuple[Path, str]:
@@ -55,10 +60,9 @@ def write(data: bytes, folder: Path, stem: str, ours: tuple[str, str] | None = N
     if ours:
         old = Path(ours[0])
         if old.parent == folder and old.exists():
-            there = old.read_bytes()
-            if there == data:  # also after a crash between writing it and noting that we did
-                return old, _digest(data)
-            if _digest(there) == ours[1]:
+            if old.read_bytes() == data:  # also after a crash between writing it and noting that we did
+                return old, digest(data)
+            if untouched(old, ours[1]):
                 target = old
     number = 1
     while target is None:
@@ -69,4 +73,4 @@ def write(data: bytes, folder: Path, stem: str, ours: tuple[str, str] | None = N
     part = target.with_name(target.name + ".part")
     part.write_bytes(data)
     os.replace(part, target)
-    return target, _digest(data)
+    return target, digest(data)

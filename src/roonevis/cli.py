@@ -121,10 +121,12 @@ def get_model(args) -> int:
 
 
 def key(args) -> int:
+    from . import engines
+
     if args.forget:
-        system.forget_key("elevenlabs")
+        engines.forget_key()
     else:
-        system.save_key("elevenlabs", getpass.getpass("ElevenLabs key (not shown): ").strip())
+        engines.save_key(getpass.getpass("ElevenLabs or OpenRouter key (not shown): ").strip())
     return 0
 
 

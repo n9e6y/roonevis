@@ -71,7 +71,7 @@ class Service:
 def send(tmp_path, monkeypatch):
     monkeypatch.setenv("ROONEVIS_ELEVENLABS_KEY", "secret-key-for-tests")
 
-    def run(script, seconds=20, cap=10.0, sessions=1):
+    def run(script, seconds=20, sessions=1):
         service = Service(script)
         source = tmp_path / "درس خانم احمدی.wav"
         if not source.exists():
@@ -81,7 +81,6 @@ def send(tmp_path, monkeypatch):
             worker.rest = lambda seconds: None
             store = worker.store
             store.set("text_folder", str(tmp_path / "texts"))
-            store.set("cap", cap)
             id, _ = store.add(source, audio.probe(source))
             store.choose_engine("online")
             store.set("running", True)
@@ -141,12 +140,6 @@ def test_refusals_stop_the_work_and_cost_nothing(send, step, kind):
     assert not store.get("running") and store.spent() == 0
 
 
-def test_cap_stops_before_sending(send):
-    service, store, id = send([(200, GOOD)], seconds=600, cap=0.01)
-    assert store.get("hold")["kind"] == "cap"
-    assert service.whole == 0 and store.spent() == 0
-
-
 def test_answer_we_paid_for_is_used_after_a_crash(send, monkeypatch):
     from roonevis import output
 
@@ -175,6 +168,7 @@ def test_never_without_encryption(tmp_path):
 class LosesTheFirstAnswer:
     id = "forgetful"
     dollars_per_hour = 0.20
+    takes_long = True
 
     def __init__(self):
         self.uploads = 0
@@ -186,6 +180,9 @@ class LosesTheFirstAnswer:
             raise EngineError("lost_reply", charged=True)
         return "answer"
 
+    def credit(self):
+        return None
+
     def read(self, reply):
         return [Word(reply, 0.0, 1.0)]
 
@@ -195,7 +192,7 @@ def lost(tmp_path, monkeypatch):
     """One recording whose answer was lost, and one that was never sent. She works in the panel; we are the worker."""
     make(tmp_path / "a.wav", 20), make(tmp_path / "b.wav", 20, seed=1)
     api, engine = Api(tmp_path), LosesTheFirstAnswer()
-    monkeypatch.setattr(api._runner, "start", lambda: api._store.set("running", True))
+    monkeypatch.setattr(api._runner, "watch", lambda: None)
     api._store.set("text_folder", str(tmp_path / "texts"))
 
     def work():
@@ -342,7 +339,7 @@ def test_our_own_mistake_after_the_upload_is_not_sent_again(lost, monkeypatch):
     api.pause()
     api.remove(id)
     api._store.choose_engine("online")
-    api._store.set("running", True)
+    api.resume()
     worker = Worker(api._folder, make=lambda *_: engine)
     worker.one(worker.store.next_waiting())
     assert engine.uploads == 2 and api._store.file(second)["state"] == "unknown"

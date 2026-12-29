@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS pieces (
     start REAL NOT NULL, end REAL NOT NULL, words TEXT, engine TEXT, PRIMARY KEY (file, number));
 CREATE TABLE IF NOT EXISTS results (
     file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, engine TEXT NOT NULL,
-    words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL);
+    words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL, place TEXT);
+CREATE TABLE IF NOT EXISTS versions (
+    file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, place TEXT NOT NULL, engine TEXT NOT NULL,
+    words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL, breaks TEXT, texts TEXT, heard TEXT NOT NULL,
+    doubts INTEGER NOT NULL, PRIMARY KEY (file, place));
 CREATE TABLE IF NOT EXISTS edits (
     file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, breaks TEXT NOT NULL, texts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS heard (
@@ -37,9 +41,15 @@ CREATE TABLE IF NOT EXISTS exports (
     path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (file, kind));
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY, file INTEGER, name TEXT NOT NULL, service TEXT NOT NULL, dollars REAL NOT NULL,
-    state TEXT NOT NULL, month TEXT NOT NULL, reply TEXT);
+    state TEXT NOT NULL, month TEXT NOT NULL, reply TEXT, start REAL, end REAL, sound_from REAL);
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+
+# An upload whose answer never came. Answers to other parts of the recording settle nothing.
+LOST = ("(SELECT file FROM requests AS lost WHERE state IN ('sent', 'unknown') AND NOT EXISTS "
+        "(SELECT 1 FROM requests AS got WHERE got.file=lost.file AND got.state='done' "
+        "AND (got.start IS NULL OR got.start=lost.start)))")
 
 
 def fingerprint(path: Path) -> str:
@@ -111,6 +121,12 @@ class Store:
                 self.db.execute("ALTER TABLE pieces ADD COLUMN engine TEXT")
             if "behind" not in [c["name"] for c in self.db.execute("PRAGMA table_info(files)").fetchall()]:
                 self.db.execute("ALTER TABLE files ADD COLUMN behind INTEGER NOT NULL DEFAULT 0")
+            if "place" not in [c["name"] for c in self.db.execute("PRAGMA table_info(results)").fetchall()]:
+                self.db.execute("ALTER TABLE results ADD COLUMN place TEXT")
+                self.db.execute("UPDATE results SET place=(SELECT engine FROM files WHERE id=file)")
+            if "start" not in [c["name"] for c in self.db.execute("PRAGMA table_info(requests)").fetchall()]:
+                for column in ("start", "end", "sound_from"):  # before 29 December 2026 every request was a whole recording
+                    self.db.execute(f"ALTER TABLE requests ADD COLUMN {column} REAL")
 
     def close(self) -> None:
         self.db.close()
@@ -136,8 +152,9 @@ class Store:
             if returns:
                 self.update(row["id"], name=path.stem)
             # A failed one gets another chance, on this computer: adding a recording is never a choice for online.
-            self.db.execute("UPDATE files SET path=?, hidden=0, engine=CASE state WHEN 'failed' THEN 'local' ELSE engine END, "
-                            "state=CASE state WHEN 'failed' THEN 'waiting' ELSE state END WHERE id=?", (str(path), row["id"]))
+            self.db.execute("UPDATE files SET path=?, hidden=0 WHERE id=?", (str(path), row["id"]))
+            if row["state"] == "failed":
+                self.bring_here(row["id"])
             return row["id"], returns
         done = self.db.execute("INSERT INTO files (path, name, fingerprint, duration) VALUES (?, ?, ?, ?)",
                                (str(path), path.stem, mark, duration))
@@ -160,8 +177,12 @@ class Store:
         the paid answer stored under it. And if this one returns, its paid answer is still found.
         """
         with self.db.together():
-            removed = self.db.execute("UPDATE files SET hidden=1, engine='local', progress=0 "
-                                      "WHERE id=? AND state IN ('waiting', 'failed')", (id,)).rowcount > 0
+            if place := self.place(id):  # it was being written a second time. That is off, and the text she has stays.
+                removed = self.db.execute("UPDATE files SET state='done', engine=?, progress=1, error=NULL "
+                                          "WHERE id=? AND state IN ('waiting', 'failed')", (place, id)).rowcount > 0
+            else:
+                removed = self.db.execute("UPDATE files SET hidden=1, engine='local', progress=0 "
+                                          "WHERE id=? AND state IN ('waiting', 'failed')", (id,)).rowcount > 0
             if removed:
                 self.forget_pieces(id)
         return removed
@@ -170,7 +191,10 @@ class Store:
         self.db.execute("UPDATE files SET hidden=1 WHERE state='done'")
 
     def next_waiting(self) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM files WHERE state='waiting' AND hidden=0 ORDER BY id").fetchone()
+        """`only` holds the recordings this run is about. None is all of them."""
+        only = self.get("only")
+        waiting = self.db.execute("SELECT * FROM files WHERE state='waiting' AND hidden=0 ORDER BY id").fetchall()
+        return next((file for file in waiting if only is None or file["id"] in only), None)
 
     def claim(self, file: sqlite3.Row) -> bool:
         """Begin with a recording, unless she moved or removed it since the worker looked."""
@@ -182,13 +206,30 @@ class Store:
 
         One that was sent before, and whose answer never came, may already be paid for. It never goes online along
         with the others: it becomes "unknown" again, so that she is asked. Only `settle` sends it a second time.
+        Of a recording sent in parts, every part counts by itself: the answers to the others settle nothing.
         """
         free = "state='waiting' AND hidden=0 AND id NOT IN (SELECT file FROM pieces WHERE words IS NOT NULL)"
+        if engine == "online":  # one that she has from there already, and is having written here now, stays here
+            free += " AND NOT (engine='local' AND id IN (SELECT file FROM results))"
         with self.db.together():
             if engine == "online":
-                self.db.execute(f"UPDATE files SET state='unknown' WHERE {free} AND engine<>'online' AND id IN "
-                                "(SELECT file FROM requests GROUP BY file HAVING SUM(state IN ('sent', 'unknown')) AND NOT SUM(state='done'))")
-            return self.db.execute(f"UPDATE files SET engine=? WHERE {free}", (engine,)).rowcount
+                self.db.execute(f"UPDATE files SET state='unknown' WHERE {free} AND engine<>'online' AND id IN {LOST}")
+            moved = self.db.execute(f"UPDATE files SET progress=CASE engine WHEN ? THEN progress ELSE 0 END, engine=? "
+                                    f"WHERE {free}", (engine, engine)).rowcount
+            self._use_what_is_there()
+            return moved
+
+    def bring_here(self, id: int) -> None:
+        """Put one back in line, on this computer. What was answered online is no progress here."""
+        with self.db.together():
+            self.db.execute("UPDATE files SET state='waiting', progress=CASE engine WHEN 'local' THEN progress ELSE 0 END, "
+                            "engine='local', error=NULL WHERE id=?", (id,))
+            self._use_what_is_there()
+
+    def _use_what_is_there(self) -> None:
+        """One that waits for a place it already has a text from is done."""
+        self.db.execute("UPDATE files SET state='done', progress=1, error=NULL WHERE state='waiting' "
+                        "AND engine=(SELECT place FROM results WHERE file=files.id)")
 
     def recover(self) -> None:
         """After a crash. Only the worker calls this, while it holds the lock."""
@@ -228,10 +269,15 @@ class Store:
 
     def finish(self, id: int, engine: str, words: list[Word], marks: list[Mark], seams: list[dict],
                text_path: Path, digest: str) -> None:
+        """The text is there. One that she had from the other place is kept beside it, with her corrections."""
         with self.db.together():
-            self.db.execute("INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?, ?)", (
+            place = self.file(id)["engine"]
+            if self.place(id) not in (None, place):
+                self._set_aside(id)
+                self.db.execute("UPDATE files SET behind=0 WHERE id=?", (id,))  # that was about the other text
+            self.db.execute("INSERT OR REPLACE INTO results (file, engine, words, marks, seams, place) VALUES (?, ?, ?, ?, ?, ?)", (
                 id, engine, json.dumps(to_rows(words), ensure_ascii=False),
-                json.dumps([[m.start, m.end, m.reason] for m in marks]), json.dumps(seams)))
+                json.dumps([[m.start, m.end, m.reason] for m in marks]), json.dumps(seams), place))
             self.db.execute("UPDATE files SET state='done', progress=1, error=NULL, text_path=?, text_digest=?, marks=? "
                             "WHERE id=?", (str(text_path), digest, len(marks), id))
 
@@ -240,6 +286,55 @@ class Store:
         if not row:
             return None
         return from_rows(json.loads(row["words"])), [Mark(*m) for m in json.loads(row["marks"])]
+
+    # Two texts of one recording: from this computer and from online. The one she uses is in `results`, `edits` and `heard`.
+
+    def place(self, id: int) -> str | None:
+        """Where the text she uses was written."""
+        row = self.db.execute("SELECT place FROM results WHERE file=?", (id,)).fetchone()
+        return row["place"] if row else None
+
+    def others(self, id: int) -> list[str]:
+        return [row["place"] for row in self.db.execute("SELECT place FROM versions WHERE file=?", (id,)).fetchall()]
+
+    def written(self) -> frozenset[int]:
+        return frozenset(row["file"] for row in self.db.execute("SELECT file FROM results").fetchall())
+
+    def write_again(self, id: int, engine: str) -> bool:
+        """In line for the other place. The text she has stays in use until the new one is there."""
+        with self.db.together():
+            if self.file(id)["state"] != "done" or self.place(id) in (None, engine) or engine in self.others(id):
+                return False
+            self.forget_pieces(id)
+            lost = engine == "online" and self.db.execute(f"SELECT 1 FROM files WHERE id=? AND id IN {LOST}", (id,)).fetchone()
+            self.update(id, state="unknown" if lost else "waiting", engine=engine, progress=0, error=None, hidden=0)
+            return True
+
+    def swap(self, id: int, place: str) -> bool:
+        """Use the other text, with the corrections she made in it. The text file has to follow."""
+        with self.db.together():
+            other = self.db.execute("SELECT * FROM versions WHERE file=? AND place=?", (id, place)).fetchone()
+            if not other or self.file(id)["state"] != "done":
+                return False
+            self._set_aside(id)
+            self.db.execute("DELETE FROM versions WHERE file=? AND place=?", (id, place))
+            self.db.execute("INSERT OR REPLACE INTO results (file, engine, words, marks, seams, place) VALUES (?, ?, ?, ?, ?, ?)",
+                            (id, other["engine"], other["words"], other["marks"], other["seams"], place))
+            if other["texts"]:
+                self.db.execute("INSERT INTO edits VALUES (?, ?, ?)", (id, other["breaks"], other["texts"]))
+            for at in json.loads(other["heard"]):
+                self.db.execute("INSERT INTO heard VALUES (?, ?)", (id, at))
+            self.update(id, engine=place, marks=other["doubts"], behind=1)
+            return True
+
+    def _set_aside(self, id: int) -> None:
+        now = self.db.execute("SELECT * FROM results WHERE file=?", (id,)).fetchone()
+        mine = self.db.execute("SELECT * FROM edits WHERE file=?", (id,)).fetchone()
+        self.db.execute("INSERT OR REPLACE INTO versions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+            id, now["place"], now["engine"], now["words"], now["marks"], now["seams"], mine and mine["breaks"],
+            mine and mine["texts"], json.dumps(sorted(self.heard(id))), self.file(id)["marks"]))
+        self.db.execute("DELETE FROM edits WHERE file=?", (id,))
+        self.db.execute("DELETE FROM heard WHERE file=?", (id,))
 
     # Her corrections. The engine's words stay in `results`.
 
@@ -269,7 +364,7 @@ class Store:
             self.db.execute("UPDATE files SET marks=?, behind=MAX(behind, ?) WHERE id=?", (marks, changed, id))
 
     def behind(self) -> list[int]:
-        return [row["id"] for row in self.db.execute("SELECT id FROM files WHERE behind=1").fetchall()]
+        return [row["id"] for row in self.db.execute("SELECT id FROM files WHERE behind=1 AND state='done'").fetchall()]
 
     def exported(self, id: int, kind: str) -> tuple[str, str] | None:
         row = self.db.execute("SELECT path, digest FROM exports WHERE file=? AND kind=?", (id, kind)).fetchone()
@@ -280,11 +375,14 @@ class Store:
 
     # Money. Everything counts as spent unless we know that it was not.
 
-    def begin_request(self, id: int, name: str, service: str, dollars: float) -> int:
+    def begin_request(self, id: int, name: str, service: str, dollars: float,
+                      part: tuple[float, float, float] | None = None) -> int:
+        """`part`: the seconds it answers for, and where the sound we send begins. None is the whole recording."""
         month = time.strftime("%Y-%m")
         return self.db.execute(
-            "INSERT INTO requests (file, name, service, dollars, state, month) VALUES (?, ?, ?, ?, 'sending', ?)",
-            (id, name, service, dollars, month)).lastrowid
+            "INSERT INTO requests (file, name, service, dollars, state, month, start, end, sound_from) "
+            "VALUES (?, ?, ?, ?, 'sending', ?, ?, ?, ?)",
+            (id, name, service, dollars, month, *(part or (None, None, None)))).lastrowid
 
     def set_request(self, request: int, state: str, reply: str | None = None) -> None:
         self.db.execute("UPDATE requests SET state=?, reply=COALESCE(?, reply) WHERE id=?", (state, reply, request))
@@ -292,17 +390,29 @@ class Store:
     def was_sent(self, request: int) -> bool:
         return self.db.execute("SELECT state FROM requests WHERE id=?", (request,)).fetchone()["state"] == "sent"
 
-    def lose_answer(self, id: int, request: int) -> None:
+    def lose_answer(self, id: int, request: int, reply: str | None = None) -> None:
         """Both at once: a crash in between would leave a recording that looks as if it was never sent."""
         with self.db.together():
-            self.db.execute("UPDATE requests SET state='unknown' WHERE id=?", (request,))
+            self.set_request(request, "unknown", reply)
             self.db.execute("UPDATE files SET state='unknown' WHERE id=?", (id,))
 
-    def saved_reply(self, id: int) -> str | None:
-        """An answer we already paid for."""
-        row = self.db.execute("SELECT reply FROM requests WHERE file=? AND state='done' ORDER BY id DESC",
+    def answers(self, id: int) -> list[sqlite3.Row]:
+        """The answers we already paid for: one for the whole recording, or its parts from the beginning, without a gap."""
+        paid = self.db.execute("SELECT * FROM requests WHERE file=? AND state='done' AND reply IS NOT NULL ORDER BY id DESC",
+                               (id,)).fetchall()
+        if whole := next((r for r in paid if r["start"] is None), None):
+            return [whole]
+        parts, at = [], 0.0
+        while part := next((r for r in paid if r["start"] == at and r["end"] > at), None):
+            parts.append(part)
+            at = part["end"]
+        return parts
+
+    def doubtful_cost(self, id: int) -> float:
+        """What the newest upload without an answer may have cost."""
+        row = self.db.execute("SELECT dollars FROM requests WHERE file=? AND state IN ('sent', 'unknown') ORDER BY id DESC",
                               (id,)).fetchone()
-        return row["reply"] if row else None
+        return row["dollars"] if row else 0.0
 
     def spent(self) -> float:
         row = self.db.execute("SELECT COALESCE(SUM(dollars), 0) FROM requests WHERE month=? AND state<>'refused'",

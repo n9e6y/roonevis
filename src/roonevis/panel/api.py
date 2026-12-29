@@ -1,7 +1,8 @@
 """What the panel can ask for. Every public method here can be called from JavaScript.
 
 The panel asks for `state()` once a second and draws it. All other methods are her actions.
-No method here changes a recording, and none sends anything anywhere except `start("online")`.
+No method here changes a recording, and none sends a recording anywhere except `start`, `settle`,
+`resume` and `write_again`, for what she chose online. `credit` asks the service what is left on the key.
 """
 
 import json
@@ -16,7 +17,7 @@ import numpy as np
 
 from .. import __version__, audio, editing, engines, export, output, system, tuning
 from ..audio import AudioError
-from ..engines import shenava
+from ..engines import EngineError, shenava
 from ..model import Mark, Word, from_rows
 from ..runner import Runner
 from ..store import Store
@@ -59,13 +60,12 @@ class Api:
         self._use_model()
         self._writing = threading.RLock()  # one change to her files at a time: every click has its own thread
         self._typing = False
-        for id in self._store.behind():
-            self._catch_up(id)
+        self._follow()
         self._download: float | None = None
         self._download_failed = False
         self._download_unwanted = False
         self._measuring = False
-        self._key: bool | None = None
+        self._service: str | None = None  # whose key we have, "" for none, None before we looked
 
     def _use_model(self) -> None:
         self._tuning = shenava.chosen(self._store, tuning.load(self._folder))
@@ -79,7 +79,8 @@ class Api:
     def state(self) -> dict:
         self._runner.watch()
         store = self._store
-        files = [self._describe(f) for f in store.files()]
+        written, only = store.written(), store.get("only") if store.get("running", False) else None
+        files = [self._describe(f, f["id"] in written, only) for f in store.files()]
         ready = self._demo or shenava.installed(self._folder, self._tuning)
         speed = store.get("speed")
         if ready and speed is None and not self._measuring and not store.get("running", False):
@@ -93,15 +94,18 @@ class Api:
                       "models": [{"name": name, "megabytes": round(package.size / 1e6),
                                   "here": self._demo or package.installed(self._folder / "models" / name)}
                                  for name, package in shenava.MODELS.items()]},
-            "online": {"ready": self._demo or self._has_key(), "speed": store.get("online_speed", ONLINE_SPEED),
-                       "price": 0.20, "cap": store.get("cap", 10.0), "spent": store.spent()},
+            "online": {"ready": self._demo or bool(self._whose_key()), "service": self._whose_key() or "elevenlabs", "speed": store.get("online_speed", ONLINE_SPEED),
+                       "price": 0.20, "spent": store.spent()},
+            "place": store.get("place", "local"),
             "folder": str(self._text_folder()), "home": str(self._folder),
         }
 
-    def _describe(self, file) -> dict:
+    def _describe(self, file, written: bool, only: list[int] | None) -> dict:
         return {"id": file["id"], "name": file["name"], "seconds": file["duration"], "engine": file["engine"],
                 "state": file["state"], "progress": file["progress"], "error": file["error"],
-                "marks": file["marks"]}
+                "marks": file["marks"], "again": written and file["state"] != "done",
+                "held": only is not None and file["id"] not in only and file["state"] == "waiting",
+                "lost": self._store.doubtful_cost(file["id"]) if file["state"] == "unknown" else 0.0}
 
     def _recent(self, files: list[dict]) -> str:
         """The last words written, so she can see that it really works. Also while it is paused."""
@@ -118,10 +122,10 @@ class Api:
     def _text_folder(self) -> Path:
         return Path(self._store.get("text_folder") or system.documents_folder() / "رونویس")
 
-    def _has_key(self) -> bool:
-        if self._key is None:
-            self._key = bool(system.read_key("elevenlabs"))
-        return self._key
+    def _whose_key(self) -> str:
+        if self._service is None:
+            self._service = engines.service() or ""
+        return self._service
 
     # Recordings
 
@@ -149,15 +153,20 @@ class Api:
                 skipped.append({"name": path.name, "why": error.kind})
             except OSError:
                 skipped.append({"name": path.name, "why": "broken"})
+        self._follow()
         return {"added": added, "known": known, "skipped": skipped}
 
     def remove(self, id: int) -> None:
-        self._store.remove(id)
+        hold = self._store.get("hold")
+        if self._store.remove(id) and hold and hold.get("file") == id and not self._store.get("running", False):
+            self._store.set("hold", None)  # that was about this one. The others wait for her, as after a pause.
+        self._follow()
 
     def retry(self, id: int) -> None:
         """Put a failed recording back in line. On this computer: trying again is never a choice for online."""
         if self._store.file(id)["state"] == "failed":
-            self._store.update(id, state="waiting", engine="local", error=None)
+            self._store.bring_here(id)
+            self._follow()
 
     def clear_finished(self) -> None:
         self._store.hide_finished()
@@ -169,33 +178,62 @@ class Api:
         if engine not in ("local", "online"):
             raise ValueError(engine)
         self._store.choose_engine(engine)
+        self._follow()
         self._runner.start()
 
     def resume(self) -> None:
-        self._runner.start()
+        """Go on with everything: the button says how many are sent. After a problem, only with what was going on."""
+        self._runner.start(self._store.get("only") if self._store.get("hold") else None)
 
     def pause(self) -> None:
         self._runner.pause()
 
     def settle(self, id: int, engine: str) -> None:
-        """Her answer about a recording that may already have been paid for."""
+        """Her answer about a recording that may already have been paid for. It says nothing about others that wait."""
         if self._store.file(id)["state"] == "unknown":
-            self._store.update(id, state="waiting", engine=engine)
-            self._runner.start()
+            if engine == "local":
+                self._store.bring_here(id)
+                self._follow()
+            else:
+                self._store.update(id, state="waiting", engine=engine)
+            if self._store.file(id)["state"] == "waiting":
+                self._runner.start([id])
+
+    def write_again(self, id: int, engine: str) -> bool:
+        """The other text of a finished recording. Choosing "online" here is her consent, for this recording alone."""
+        if engine not in ("local", "online"):
+            raise ValueError(engine)
+        with self._writing:
+            begun = self._store.write_again(id, engine)
+        if begun:
+            self._runner.start([id])
+        return begun
+
+    def switch_text(self, id: int, place: str) -> dict:
+        """Use the text from the other place. Her text file follows."""
+        with self._writing:
+            if not self._store.swap(id, place):
+                raise ValueError("no such text")
+            other = self._catch_up(id)
+            return {"text": self._transcript(id), "other": other}
 
     # Reading
 
     def _edited(self, id: int) -> tuple[list[editing.Part], list[Mark], list[int], dict[int, str]] | None:
-        """The text with her corrections in it, the doubtful places that are left, and the corrections themselves."""
+        """The text with her corrections in it, the doubtful places that are left, and the corrections themselves.
+
+        None while it is being written a second time: a correction made meanwhile could land in the wrong text.
+        """
         result = self._store.result(id)
-        if not result:
+        if not result or self._store.file(id)["state"] != "done":
             return None
         words, marks = result
         breaks, texts = self._store.edits(id) or (output.breaks(words, self._tuning), {})
         return *editing.apply(words, marks, breaks, texts, self._store.heard(id)), breaks, texts
 
     def transcript(self, id: int) -> dict | None:
-        self._catch_up(id)
+        if self._store.file(id)["state"] == "done":
+            self._catch_up(id)
         return self._transcript(id)
 
     def _transcript(self, id: int) -> dict | None:
@@ -222,11 +260,18 @@ class Api:
         return {"id": id, "name": file["name"], "seconds": file["duration"], "paragraphs": shown,
                 "sound": source.as_uri() if source.exists() else None, "edited": bool(texts or self._store.heard(id)),
                 "behind": bool(file["behind"]),
-                "text_exists": Path(file["text_path"]).exists()}
+                "text_exists": Path(file["text_path"]).exists(),
+                "place": self._store.place(id), "others": self._store.others(id)}
 
-    def edit(self, id: int, of: int, text: str) -> dict:
-        """What she typed in one paragraph. Saved here first, then in her text file."""
+    def _late(self, id: int, place: str | None) -> bool:
+        """She did this in the text from `place`, and it is no longer the one in use. It must not land in the other."""
+        return place is not None and self._store.file(id)["state"] == "done" and self._store.place(id) != place
+
+    def edit(self, id: int, of: int, text: str, place: str | None = None) -> dict | None:
+        """What she typed in one paragraph. Saved here first, then in her text file. None: too late for that text."""
         with self._writing:
+            if self._late(id, place):
+                return None
             found = self._edited(id)
             if not found or not 0 <= of < len(found[2]):
                 raise ValueError("nothing to edit")
@@ -238,18 +283,22 @@ class Api:
                 texts[of] = text
             return self._keep(id, breaks, texts, self._store.heard(id))
 
-    def heard(self, id: int, at: float, done: bool = True) -> dict:
+    def heard(self, id: int, at: float, done: bool = True, place: str | None = None) -> dict | None:
         """She listened to the doubtful place that starts at `at`: it is right, or only noise. False takes that back."""
         with self._writing:
+            if self._late(id, place):
+                return None
             found = self._edited(id)
             if not found or at not in [m.start for m in self._store.result(id)[1]]:
                 raise ValueError("no doubtful place there")
             heard = self._store.heard(id)
             return self._keep(id, found[2], found[3], heard | {at} if done else heard - {at})
 
-    def restore(self, id: int) -> dict:
+    def restore(self, id: int, place: str | None = None) -> dict | None:
         """Back to what the engine wrote."""
         with self._writing:
+            if self._late(id, place):
+                return None
             return self._keep(id, self._edited(id)[2], {}, frozenset())
 
     def _keep(self, id: int, breaks: list[int], texts: dict[int, str], heard: frozenset[float]) -> dict:
@@ -263,7 +312,7 @@ class Api:
         """Bring her text file up to date. The new name, if she changed the old one in another program: that one stays."""
         with self._writing:
             file = self._store.file(id)
-            if not file["behind"]:
+            if not file["behind"] or file["state"] != "done":  # while the second text is written, the file is the worker's
                 return None
             before = Path(file["text_path"])
             try:
@@ -274,6 +323,11 @@ class Api:
                 return None
             self._store.update(id, text_path=str(path), text_digest=digest, behind=0)
             return path.name if path != before else None
+
+    def _follow(self) -> None:
+        """The text files that are not what she has in the app, for example after a second text was called off."""
+        for id in self._store.behind():
+            self._catch_up(id)
 
     def typing(self, on: bool) -> None:
         """The page has words that are not saved yet. Closing the window waits for them."""
@@ -376,27 +430,33 @@ class Api:
         if hold and hold["kind"] in kinds and not self._store.get("running", False):
             self._store.set("hold", None)
 
-    def set_cap(self, dollars: float) -> None:
-        dollars = float(dollars)
-        if not 0 <= dollars <= 1000:
-            raise ValueError("cap")
-        if dollars > self._store.get("cap", 10.0):
-            self._solved("cap")
-        self._store.set("cap", dollars)
+    def set_place(self, place: str) -> None:
+        """What is selected first when she has recordings to write. It sends nothing: that still takes her click."""
+        if place not in ("local", "online"):
+            raise ValueError(place)
+        self._store.set("place", place)
+
+    def credit(self) -> dict:
+        """What is left on the key, asked now. Only the key is sent."""
+        engine = engines.make("online", self._folder, self._tuning, self._demo)
+        try:
+            return {"left": None, "used": None, "problem": None, **(engine.credit() or {"problem": "not_told"})}
+        except EngineError as error:
+            return {"left": None, "used": None, "problem": error.kind}
 
     def save_key(self, key: str) -> bool:
         if not key.strip():
             return False
-        system.save_key("elevenlabs", key.strip())
-        self._key = None
-        if not self._has_key():
+        engines.save_key(key.strip())
+        self._service = None
+        if not self._whose_key():
             return False
         self._solved("no_key", "bad_key")
         return True
 
     def forget_key(self) -> None:
-        system.forget_key("elevenlabs")
-        self._key = None
+        engines.forget_key()
+        self._service = None
 
     # Getting the local engine ready
 

@@ -5,7 +5,7 @@ A word only one of them heard is kept when in doubt, and the seam is reported.
 See `.claude/skills/long-audio` for the reasoning and `bench/join_simulation.py` for the stress test.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import Word
 from .tuning import Tuning
@@ -50,7 +50,24 @@ def _pair(left: list[Word], right: list[Word], tolerance: float) -> list[tuple[i
     return pairs
 
 
+def spread(words: list[Word], start: float, end: float) -> list[Word]:
+    """Times for words that came without them: evenly over the part they were heard in. Only a guess."""
+    step = (end - start) / max(1, len(words))
+    return [replace(w, start=start + i * step, end=start + (i + 1) * step) for i, w in enumerate(words)]
+
+
+def _all_of_both(left: list[Word], right: list[Word], cut: float) -> tuple[list[Word], Seam]:
+    """Guessed times say nothing about which word is which. So drop none: the seconds around the cut may be there twice."""
+    words: list[Word] = []
+    for word in left + right:
+        start = max(word.start, words[-1].start if words else 0.0)
+        words.append(replace(word, start=start, end=max(start, word.end)))
+    return words, Seam(cut, True, True)
+
+
 def join(left: list[Word], right: list[Word], cut: float, tuning: Tuning) -> tuple[list[Word], Seam]:
+    if (left and not left[-1].timed) or (right and not right[0].timed):
+        return _all_of_both(left, right, cut)
     reach = tuning.context + tuning.pair_tolerance
     split = len(left)
     while split and left[split - 1].start > cut - reach:

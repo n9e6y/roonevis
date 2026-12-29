@@ -22,6 +22,7 @@ class Paid:
 
     id = "paid"
     dollars_per_hour = 0.20
+    takes_long = True
 
     def __init__(self):
         self.uploads = 0
@@ -30,6 +31,9 @@ class Paid:
         self.uploads += 1
         on_sent()
         return f"upload{self.uploads}"
+
+    def credit(self):
+        return None
 
     def read(self, reply):
         return [Word(reply, 0.0, 1.0)]

@@ -10,6 +10,7 @@ import logging
 import multiprocessing
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import audio, checks, cutting, engines, joining, output, system, tuning
@@ -105,7 +106,7 @@ class Worker:
         except Hold as hold:
             log.warning("on hold: %s", hold.kind)
             self.store.update(file["id"], state="waiting")
-            self.store.set("hold", {"kind": hold.kind, "engine": file["engine"]})
+            self.store.set("hold", {"kind": hold.kind, "engine": file["engine"], "file": file["id"]})
             if hold.kind != "offline":
                 self.store.set("running", False)
                 raise Stopped from hold
@@ -120,6 +121,8 @@ class Worker:
             self.store.update(file["id"], state="failed", error="internal")
 
     def engine(self, choice: str):
+        if choice == "online":  # made anew each time: she may have entered another key
+            return self.make(choice, self.folder, self.tuning, self.demo)
         if choice not in self.ready:
             try:
                 self.ready[choice] = self.make(choice, self.folder, self.tuning, self.demo)
@@ -127,17 +130,21 @@ class Worker:
                 raise Hold(error.kind) from error
         return self.ready[choice]
 
-    # On this computer
-
-    def local(self, file) -> None:
-        id, source = file["id"], Path(file["path"])
-        engine = self.engine("local")
-        pcm = self.temporary / f"{id}.pcm"
+    def decoded(self, file) -> Path:
+        pcm = self.temporary / f"{file['id']}.pcm"
         if not pcm.exists():
             if shutil.disk_usage(self.temporary).free < file["duration"] * audio.RATE * 2 + SPARE_DISK:
                 raise Hold("disk")
-            audio.decode(source, pcm, self.stopping)
-            self.store.update(id, duration=audio.length(pcm))
+            audio.decode(Path(file["path"]), pcm, self.stopping)
+            self.store.update(file["id"], duration=audio.length(pcm))
+        return pcm
+
+    # On this computer
+
+    def local(self, file) -> None:
+        id = file["id"]
+        engine = self.engine("local")
+        pcm = self.decoded(file)
         duration = audio.length(pcm)
         levels = audio.loudness(pcm)
 
@@ -182,44 +189,85 @@ class Worker:
     # Online
 
     def online(self, file) -> None:
-        id, source = file["id"], Path(file["path"])
-        engine = self.engine("online")
-        reply = self.store.saved_reply(id)
-        if reply is None:
-            reply = self.ask(file, engine, source)
-        words = engine.read(reply)
-        pcm = self.temporary / f"{id}.pcm"
-        if not pcm.exists():
-            audio.decode(source, pcm, self.stopping)
-        self.finish(file, engine.id, words, audio.loudness(pcm), audio.length(pcm), [], audio.damaged_spots(pcm))
-
-    def ask(self, file, engine, source: Path) -> str:
+        """Send what is not answered yet: all of it at once, or in parts if the service refuses long recordings."""
         id = file["id"]
-        small = self.temporary / f"{id}.ogg"
-        if not small.exists():
-            audio.shrink(source, small, self.stopping)
+        engine = self.engine("online")  # again for each part below: she may enter another key in between
+        pcm = self.decoded(file)
+        duration, levels = audio.length(pcm), audio.loudness(pcm)
+        parts = self.tuning.for_parts()
+
+        def answered() -> float:
+            paid = self.store.answers(id)
+            return 0.0 if not paid else duration if paid[0]["start"] is None else paid[-1]["end"]
+
+        at = answered()
+        if at < duration:
+            self.check_credit(engine, (duration - at) / 3600 * engine.dollars_per_hour)
+        while at < duration:
+            if self.stopping():
+                raise Stopped
+            self.store.update(id, progress=at / duration)
+            engine = self.engine("online")
+            if at == 0 and (engine.takes_long or duration <= parts.core_max):
+                small = self.temporary / f"{id}.ogg"
+                if not small.exists():
+                    audio.shrink(Path(file["path"]), small, self.stopping)
+                self.ask(file, engine, small)
+            else:
+                end = duration if engine.takes_long or duration - at <= parts.core_max \
+                    else round(cutting.best_cut(levels, at, parts), 3)
+                begin = max(0.0, at - parts.context)
+                small = self.temporary / f"{id}.part.ogg"
+                audio.clip(pcm, begin, min(duration, end + parts.context), small, self.stopping)
+                self.ask(file, engine, small, (at, end, begin))
+            at = answered()
+
+        rows = []
+        for answer in self.store.answers(id):
+            start, begin = answer["start"] or 0.0, answer["sound_from"] or 0.0
+            words = engine.read(answer["reply"])
+            if all(w.timed for w in words):
+                words = [replace(w, start=w.start + begin, end=w.end + begin) for w in words]
+            else:
+                log.warning("recording %d: an answer came without the times of its words", id)
+                words = joining.spread(words, start, duration if answer["end"] is None else answer["end"])
+            rows.append((start, words))
+        words, seams = joining.join_all(rows, parts)
+        self.finish(file, engine.id, words, levels, duration, seams, audio.damaged_spots(pcm))
+
+    def check_credit(self, engine, dollars: float) -> None:
+        """Before the first part, so that it doesn't run out in the middle of a recording. Only if the service tells us."""
+        try:
+            left = (engine.credit() or {}).get("left")
+        except EngineError as error:
+            if error.kind in ("bad_key", "no_key"):
+                raise Hold(error.kind) from error
+            return  # sending will show what is wrong
+        if left is not None and left < dollars:
+            raise Hold("no_credit")
+
+    def ask(self, file, engine, small: Path, part: tuple[float, float, float] | None = None) -> None:
+        """Send one file and save the answer."""
+        id = file["id"]
         seconds = audio.probe(small)
         dollars = seconds / 3600 * engine.dollars_per_hour
-        self.store.update(id, duration=seconds)
 
         for wait in (*BUSY_WAITS, None):
-            if self.store.spent() + dollars > self.store.get("cap", 10.0):
-                raise Hold("cap")
             self.store.update(id, state="writing")
-            request = self.store.begin_request(id, file["name"], engine.id, dollars)
+            request = self.store.begin_request(id, file["name"], engine.id, dollars, part)
             began = time.monotonic()
             try:
                 reply = engine.send(small, lambda: self.store.set_request(request, "sent"), self.stopping)
                 self.store.set_request(request, "done", reply)
                 self.store.set("online_speed", seconds / max(1.0, time.monotonic() - began))
-                return reply
+                return
             except Stopped:
                 self.store.set_request(request, "refused")
                 raise
             except EngineError as error:
                 log.warning("online: %s", error)
                 if error.charged:
-                    self.store.lose_answer(id, request)
+                    self.store.lose_answer(id, request, error.reply)
                     raise Unknown from error
                 self.store.set_request(request, "refused")
                 if error.kind == "rejected":
@@ -241,9 +289,15 @@ class Worker:
         id = file["id"]
         marks = checks.all_marks(words, levels, duration, seams, damaged, self.tuning)
         folder = Path(self.store.get("text_folder") or system.documents_folder() / "رونویس")
+        file = self.store.file(id)
+        data = output.as_text(output.paragraphs(words, self.tuning)).encode()
         ours = (file["text_path"], file["text_digest"]) if file["text_path"] else None
         try:
-            path, digest = output.write(output.as_text(output.paragraphs(words, self.tuning)).encode(), folder, file["name"], ours)
+            if ours and output.untouched(Path(ours[0]), ours[1]):
+                # The second text of this recording. If we are stopped between the file and the database, the text she
+                # keeps using must get back into the file, and the file must still count as ours.
+                self.store.update(id, behind=1, text_digest=" ".join({*ours[1].split(), output.digest(data)}))
+            path, digest = output.write(data, folder, file["name"], ours)
         except OSError as error:
             if error.errno == errno.ENOSPC:
                 raise

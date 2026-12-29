@@ -21,7 +21,7 @@ const guideFa = () => ({
     ],
     compared: "مقایسه",
     where: [
-        ["صدا", "همین‌جا می‌ماند", "به ElevenLabs فرستاده می‌شود"],
+        ["صدا", "همین‌جا می‌ماند", `${state.online.service === "openrouter" ? "از راه OpenRouter " : ""}به ElevenLabs فرستاده می‌شود`],
         ["هزینه", "رایگان", `هر ساعت ${hourPrice()}`],
         ["اینترنت", "لازم نیست", "لازم است"],
         ["زمان هر ساعت صدا", forAnHour("local"), forAnHour("online")],
@@ -51,7 +51,7 @@ const guideFa = () => ({
     happened: "چه شده", todo: "چه کار کنید",
     trouble: [
         ["اینترنت قطع شده", "صبر کنید تا وصل شود، یا بقیه را روی همین کامپیوتر بنویسید."],
-        ["به سقف هزینه رسیدید", "روی همین کامپیوتر رایگان ادامه دهید، یا سقف را در تنظیمات بالا ببرید."],
+        ["اعتبار آنلاین کافی نیست", "روی همین کامپیوتر رایگان ادامه دهید، یا حساب را شارژ کنید. اعتبار مانده در تنظیمات است."],
         ["فرستاده شد، اما جوابی نیامد", "شاید هزینه‌اش حساب شده باشد. فرستادن دوباره با انتخاب شماست."],
         ["فایل زبان دانلود نشده", "«دانلود فایل» را بزنید. فقط یک بار لازم است."],
         ["یک فایل نوشته نشد", "ببینید در برنامهٔ دیگری پخش می‌شود یا نه، بعد «امتحان دوباره» را بزنید."],
@@ -73,7 +73,7 @@ const guideEn = () => ({
     ],
     compared: "Compared",
     where: [
-        ["Sound", "Stays here", "Is sent to ElevenLabs"],
+        ["Sound", "Stays here", `Is sent to ElevenLabs${state.online.service === "openrouter" ? " through OpenRouter" : ""}`],
         ["Cost", "Free", `${upper(hourPrice())} for each hour`],
         ["Internet", "Not needed", "Needed"],
         ["Time for one hour", forAnHour("local"), forAnHour("online")],
@@ -103,7 +103,7 @@ const guideEn = () => ({
     happened: "What happened", todo: "What to do",
     trouble: [
         ["The internet is disconnected", "Wait until it is back, or write the rest on this computer."],
-        ["Spending limit reached", "Go on for free on this computer, or raise the limit in Settings."],
+        ["Not enough online credit", "Go on for free on this computer, or top up the account. Settings shows what is left."],
         ["Sent, but no answer came", "You may have been charged. You decide whether to send it again."],
         ["Language file is missing", "Press “Download the file”. It is needed only once."],
         ["One recording was not written", "Check that it plays in another program, then press “Try again”."],

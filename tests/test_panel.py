@@ -78,7 +78,7 @@ def test_wrong_input_is_refused(api):
     with pytest.raises(ValueError):
         api.start("somewhere")
     with pytest.raises(ValueError):
-        api.set_cap(-1)
+        api.set_place("somewhere")
 
 
 def test_state_is_quick_with_many_recordings(api, tmp_path):

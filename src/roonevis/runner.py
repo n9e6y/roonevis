@@ -17,8 +17,13 @@ class Runner:
         # Left over from a session that ended badly. She decides when to continue.
         self.store.set("running", False)
 
-    def start(self) -> None:
+    def start(self, only: list[int] | None = None) -> None:
+        """Work on everything that waits, or on `only` these. While work goes on already, they join it."""
+        if only is not None and self.store.get("running", False):
+            going = self.store.get("only")
+            only = None if going is None else sorted({*going, *only})
         self.crashes = 0
+        self.store.set("only", only)
         self.store.set("hold", None)
         self.store.set("running", True)
         self.watch()

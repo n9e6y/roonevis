@@ -51,7 +51,7 @@ svg { display: block; fill: none; }
 .places { display: flex; gap: 30px; }
 .tongue { display: flex; gap: 20px; }
 .places button, .tongue button { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 10px; }
-.places [aria-current]::before, .tongue [aria-pressed="true"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.places [aria-current]::before, .tongue [aria-pressed="true"]::before, .versions [aria-pressed="true"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 .demo { margin-inline-start: auto; color: var(--soft); font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .demo[hidden] + .tongue { margin-inline-start: auto; }
 .strip { flex: none; min-height: 54px; padding-block: 8px; background: var(--ink); color: var(--paper); display: flex; align-items: center; gap: 16px; }
@@ -96,6 +96,7 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .remove { flex: none; width: 44px; height: 44px; display: grid; place-items: center; }
 .why { position: relative; z-index: 1; flex: 1; min-width: 0; padding-inline-start: 36px; display: flex; align-items: center; gap: 24px; line-height: 1.4; }
 .why span { flex: 1; }
+.why .outlined { background: var(--paper); }
 .line { position: absolute; inset-inline-start: 0; bottom: -1px; height: 4px; background: var(--blue); }
 .stage:not(.crowd) li:last-child .line { bottom: 0; }
 
@@ -145,6 +146,10 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .reading .head { flex: none; padding-block: 16px 12px; display: flex; flex-direction: column; gap: 4px; }
 .reading h1 { min-width: 0; font-size: 42px; font-weight: 100; line-height: 1.35; max-height: 2.7em; overflow: hidden; overflow-wrap: anywhere; }
 .reading .head .text { min-height: 44px; }
+.reading .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 28px; }
+.versions { flex: none; display: flex; gap: 6px 26px; }
+.versions button { min-width: 44px; min-height: 44px; display: flex; align-items: center; gap: 10px; color: var(--soft); }
+.versions [aria-pressed="true"] { color: var(--ink); }
 .page { position: relative; flex: 1; min-height: 0; overflow-y: auto; outline-offset: -3px; padding: 10px var(--gutter) 60px; }
 .sheet { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .part { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -193,7 +198,10 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .settings section { min-width: 0; padding-block: 34px 14px; display: flex; flex-direction: column; gap: 10px; }
 .settings section:nth-child(even) { border-inline-start: 1px solid var(--ink); }
 .settings section:nth-child(n + 3) { border-top: 1px solid var(--ink); }
-.settings h2 { font-size: 20px; font-weight: 400; line-height: 1.5; }
+.settings h2 { font-size: 20px; font-weight: 400; line-height: 1.5; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 20px; }
+.settings h2 .pick { font-size: inherit; cursor: pointer; }
+.settings h2 .pick:has(:disabled) { cursor: default; }
+.settings h2 .soft { font-size: 17px; font-weight: 300; }
 .settings .path { align-self: flex-start; max-width: 100%; font-size: 28px; font-weight: 200; line-height: 1.5; }
 .settings .thin { font-size: 26px; font-weight: 200; }
 .settings .time { --big: 92px; }
@@ -201,10 +209,6 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .models .pick { min-height: 44px; font-size: 19px; cursor: pointer; }
 .models .pick:has(:disabled) { cursor: default; color: var(--soft); }
 .settings #key { width: 100%; max-width: 460px; min-height: 52px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 0; background: var(--paper); font-size: 19px; }
-.settings #cap { max-width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: transparent; font-size: var(--big); font-weight: 100; line-height: 1.05; text-align: center; }
-.spent { max-width: 460px; }
-.spent div { height: 6px; margin-bottom: 8px; background: var(--hair); }
-.spent i { display: block; height: 100%; background: var(--blue); }
 
 /* Guide */
 .guide { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 26% minmax(0, 1fr); }

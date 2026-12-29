@@ -9,6 +9,7 @@ class Word:
     start: float
     end: float
     confidence: float | None = None  # 0 to 1, None when the engine gives none
+    timed: bool = True  # False: the engine gave the word, but not when it was said
 
 
 @dataclass(frozen=True)

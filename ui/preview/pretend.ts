@@ -12,7 +12,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
   const name = (n: number) => `ریاضی، جلسهٔ ${n.toLocaleString("fa-IR")}`;
   const lengths = [2820, 3240, 2580, 5400, 3060, 4380];
   const recording = (i: number, more: Partial<Recording> = {}): Recording => {
-    const f: Recording = { id: i + 1, name: name(i + 1), seconds: lengths[i % 6], engine: "local", state: "waiting", progress: 0, error: null, marks: 0, ...more };
+    const f: Recording = { id: i + 1, name: name(i + 1), seconds: lengths[i % 6], engine: "local", state: "waiting", progress: 0, error: null, marks: 0, again: false, held: false, lost: 0, ...more };
     const mine = real.length ? sampleOf(f) : null;
     if (mine) Object.assign(f, { name: i < real.length ? mine.name : `${mine.name} ${i + 1}`, seconds: mine.seconds, marks: f.state === "done" ? mine.marks : 0 });
     return f;
@@ -33,7 +33,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     version: "0.1.0", demo: true, language: (localStorage.getItem("language") as Lang) || "fa", files: [], running: false, stopping: false, hold: null, recent: "", battery: false,
     local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "shenava-transducer",
       models: [{ name: "shenava-transducer", megabytes: 136, here: true }, { name: "shenava", megabytes: 459, here: false }] },
-    online: { ready: true, speed: 40, price: 0.2, cap: 10, spent: 1.35 },
+    online: { ready: true, service: "elevenlabs", speed: 40, price: 0.2, spent: 1.35 },
+    place: "local",
     folder: window.folder ?? "C:\\Users\\Sara\\Documents\\رونویس", home: "C:\\Users\\Sara\\AppData\\Local\\Roonevis",
   });
 
@@ -42,10 +43,19 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     "Ready": () => ({ files: list() }),
     "Writing": () => ({ files: list(finished, { state: "writing", progress: 0.42 }), running: true }),
     "Writing online, on battery": () => ({ files: list(finished, { state: "writing", engine: "online", progress: 0.1 }, { engine: "online" }), running: true, battery: true }),
+    "Through OpenRouter, in parts": () => ({ files: list(finished, { state: "writing", engine: "online", progress: 0.35 }, { engine: "online" }), running: true, online: { ...fresh().online, service: "openrouter" } }),
+    "OpenRouter, credit used up": () => ({ files: list(finished, { engine: "online", progress: 0.35 }, { engine: "online" }), hold: { kind: "no_credit", engine: "online" }, online: { ...fresh().online, service: "openrouter" } }),
+    "OpenRouter, paused": () => ({ files: list(finished, { engine: "online", progress: 0.35 }), online: { ...fresh().online, service: "openrouter" } }),
+    "OpenRouter, ready": () => ({ files: list(), online: { ...fresh().online, service: "openrouter" } }),
     "Half done": () => ({ files: list(finished, { progress: 0.42 }) }),
     "No internet": () => ({ files: list(finished, { engine: "online" }), hold: { kind: "offline", engine: "online" }, running: true }),
-    "Limit reached": () => ({ files: list(finished, { engine: "online" }), hold: { kind: "cap", engine: "online" } }),
-    "No answer": () => ({ files: list(finished, { state: "unknown", engine: "online" }) }),
+    "Too little credit": () => ({ files: list(finished, { engine: "online" }), hold: { kind: "no_credit", engine: "online" } }),
+    "Online text failed": () => ({ files: list(finished, { state: "failed", error: "rejected", engine: "online", again: true }) }),
+    "Second text, no credit": () => ({ files: list(finished, { engine: "online", again: true }, ...Array(4).fill(finished)), hold: { kind: "no_credit", engine: "online", file: 2 } }),
+    "Second text, no answer": () => ({ files: list(finished, { state: "unknown", engine: "online", again: true, lost: 0.02 }), local: { ...fresh().local, ready: false } }),
+    "Only the second text": () => ({ files: list({ engine: "online", held: true }, { state: "writing", progress: 0.3, again: true }, ...Array(4).fill(finished)), running: true }),
+    "Prefers online": () => ({ files: list(), place: "online", online: { ...fresh().online, service: "openrouter" } }),
+    "No answer": () => ({ files: list(finished, { state: "unknown", engine: "online", lost: 0.02 }) }),
     "No model yet": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null } }),
     "No key either": () => ({ files: list(), local: { ...fresh().local, ready: false, speed: null }, online: { ...fresh().online, ready: false } }),
     "Paused, rest online": () => ({ files: list(finished, { progress: 0.42 }, { engine: "online" }, { engine: "online" }), recent: recentOf(recording(1, { progress: 0.42 })) }),
@@ -74,6 +84,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     }
     busy.progress = Math.min(1, busy.progress + (60 * local.speed!) / busy.seconds / 20);
     now.recent = recentOf(busy);
+    if (busy.progress === 1 && busy.again) { texts.set(busy.id, [...(texts.get(busy.id) ?? []), placeOf(busy.id)]); busy.again = false; keep(busy.id, places.get(busy.id) ?? "local"); places.set(busy.id, busy.engine); }
+    else if (busy.progress === 1) places.set(busy.id, busy.engine);
     if (busy.progress === 1) Object.assign(busy, finished, real.length ? { marks: sampleOf(busy).marks } : {});
   }, 1000);
 
@@ -92,13 +104,25 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
   // What she typed replaces the part of the paragraph that she changed, with its doubtful places. The real rules are in editing.py.
   type Paragraphs = Transcript["paragraphs"];
   const edits = new Map<number, Map<number, Paragraphs>>(), settled = new Map<number, Set<number>>(), seen = new Map<string, Paragraphs>();
+  // Two texts of one recording, each with its own corrections. `texts`: where the ones she isn't using were written.
+  const places = new Map<number, Engine>(), texts = new Map<number, Engine[]>(), aside = new Map<string, [Map<number, Paragraphs> | undefined, Set<number> | undefined]>();
+  const placeOf = (id: number) => places.get(id) ?? "local";
+  const keep = (id: number, place: Engine) => { aside.set(`${id}${place}`, [edits.get(id), settled.get(id)]); edits.delete(id); settled.delete(id); };
+  const swap = (id: number, place: Engine) => {
+    const from = placeOf(id), [mine, done] = aside.get(`${id}${place}`) ?? [];
+    keep(id, from);
+    if (mine) edits.set(id, mine);
+    if (done) settled.set(id, done);
+    places.set(id, place);
+    texts.set(id, [from]);
+  };
   const textOf = (list: Paragraphs) => list.map((p) => p.runs.map((r) => r.text).join(" ").split(/ +/).filter(Boolean).join(" ")).join("\n");
   function transcript(id: number): Transcript {
     const text = original(id), mine = edits.get(id), done = settled.get(id);
     const settle = (runs: Run[]) => runs.flatMap((r): Run[] => (r.at === null || !done?.has(r.at) ? [r] : r.text ? [{ text: r.text, at: null, reason: null }] : []));
     const paragraphs = text.paragraphs.flatMap((p) => mine?.get(p.of!) ?? [p]).map((p) => ({ ...p, runs: settle(p.runs) }));
     now.files.find((f) => f.id === id)!.marks = paragraphs.flatMap((p) => p.runs).filter((r) => r.at !== null).length;
-    return { ...text, edited: !!mine?.size || !!done?.size, paragraphs };
+    return { ...text, edited: !!mine?.size || !!done?.size, paragraphs, place: placeOf(id), others: texts.get(id) ?? [] };
   }
   function edit(id: number, of: number, typed: string): void {
     if (!edits.has(id)) edits.set(id, new Map());
@@ -125,7 +149,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
   }
   function original(id: number): Transcript {
     const file = now.files.find((f) => f.id === id)!;
-    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true };
+    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true, place: "local", others: [] };
     const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
     const paragraphs = Array.from({ length: 17 }, (_, p) => {
       const start = (p * file.seconds) / 17, words = Array.from({ length: 58 }, (_, i) => SAID[(p * 9 + i) % SAID.length]);
@@ -133,11 +157,11 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       const doubtful = reason === "unwritten" ? "" : words.splice(cut, reason === "seam" ? 3 : 1).join(" ");
       return { of: p, start, runs: [{ text: words.slice(0, cut).join(" "), at: null, reason: null }, { text: doubtful, at, reason }, { text: words.slice(cut).join(" "), at: null, reason: null }] };
     });
-    return { id, name: file.name, seconds: file.seconds, paragraphs, edited: false, behind: false, sound: silence(file.seconds), text_exists: true };
+    return { id, name: file.name, seconds: file.seconds, paragraphs, edited: false, behind: false, sound: silence(file.seconds), text_exists: true, place: "local", others: [] };
   }
 
   const begin = (engine: Engine) => {
-    for (const f of now.files) if (f.state === "waiting" && !f.progress) f.engine = engine;
+    for (const f of now.files) if (f.state === "waiting" && f.engine !== engine && !(f.engine === "local" && f.progress)) Object.assign(f, { engine, progress: 0 });
     now.hold = null;
     now.running = true;
   };
@@ -149,7 +173,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     choose_files: async () => {
       if (real.length) { now.files = real.map((_, i) => recording(i)); return { added: real.length, known: 0, skipped: [] }; }
       now.files = list(); return { added: 6, known: 0, skipped: [{ name: "خراب.mp3", why: "broken" }] }; },
-    remove: async (id) => { now.files = now.files.filter((f) => f.id !== id); },
+    remove: async (id) => { const f = now.files.find((f) => f.id === id)!; if (f.again) Object.assign(f, finished, { again: false, error: null, engine: placeOf(id) }); else now.files = now.files.filter((f) => f.id !== id); },
     retry: async (id) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine: "local", error: null }); },
     clear_finished: async () => { now.files = now.files.filter((f) => f.state !== "done"); },
     start: async (engine) => begin(engine),
@@ -187,8 +211,11 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       now.local.ready = now.local.models.find((m) => m.name === name)!.here;
       return true;
     },
-    set_cap: async (dollars) => { now.online.cap = dollars; },
-    save_key: async (key) => (now.online.ready = !!key.trim()),
+    set_place: async (place) => { now.place = place; },
+    credit: async () => { await new Promise((r) => setTimeout(r, 300)); return now.online.service === "openrouter" ? { left: 4.15, used: 0.85, problem: null } : { left: null, used: null, problem: "not_told" }; },
+    write_again: async (id, engine) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine, progress: 0, again: true }); now.running = true; return true; },
+    switch_text: async (id, place) => { swap(id, place); return { text: transcript(id), other: null }; },
+    save_key: async (key) => { now.online.service = key.trim().startsWith("sk-or-") ? "openrouter" : "elevenlabs"; return (now.online.ready = !!key.trim()); },
     forget_key: async () => { now.online.ready = false; },
     get_model: async () => { now.local.download = 0; },
     stop_model: async () => { now.local.download = null; },

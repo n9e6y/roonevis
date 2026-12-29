@@ -3,9 +3,10 @@
 
 type Lang = "fa" | "en";
 type Engine = "local" | "online";
+type Service = "elevenlabs" | "openrouter"; // whose key it is
 type Failure = "missing" | "no_sound" | "broken" | "rejected" | "internal";
 type Reason = "seam" | "unsure" | "repeat" | "unwritten" | "damaged";
-type Trouble = "offline" | "bad_key" | "no_key" | "no_credit" | "busy" | "cap" | "disk" | "folder" | "no_model" | "crash";
+type Trouble = "offline" | "bad_key" | "no_key" | "no_credit" | "busy" | "disk" | "folder" | "no_model" | "crash";
 
 interface Recording {
   id: number;
@@ -16,6 +17,9 @@ interface Recording {
   progress: number;
   error: Failure | null;
   marks: number;
+  again: boolean; // she has a text already, and the one from the other place is not there yet
+  held: boolean; // it waits, but the work going on now is only about another one
+  lost: number; // dollars that an upload without an answer may have cost
 }
 
 interface PanelState {
@@ -25,11 +29,12 @@ interface PanelState {
   files: Recording[];
   running: boolean;
   stopping: boolean;
-  hold: { kind: Trouble; engine: Engine } | null;
+  hold: { kind: Trouble; engine: Engine; file?: number } | null;
   recent: string;
   battery: boolean;
   local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; models: { name: string; megabytes: number; here: boolean }[] };
-  online: { ready: boolean; speed: number; price: number; cap: number; spent: number };
+  online: { ready: boolean; service: Service; speed: number; price: number; spent: number };
+  place: Engine; // selected first when there is something to write
   folder: string;
   home: string;
 }
@@ -44,7 +49,10 @@ interface Transcript {
   behind: boolean; // her changes are saved, but the text file could not be written
   sound: string | null;
   text_exists: boolean;
+  place: Engine; // where this text was written
+  others: Engine[]; // where another text of this recording was written
 }
+interface Credit { left: number | null; used: number | null; problem: Trouble | "not_told" | null } // dollars
 interface Kept { text: Transcript; other: string | null }
 interface Exported { name?: string; error?: "no_browser" | "not_written" }
 type FileKind = "docx" | "pdf";
@@ -61,11 +69,14 @@ interface PanelApi {
   resume(): Promise<void>;
   pause(): Promise<void>;
   settle(id: number, engine: Engine): Promise<void>;
+  write_again(id: number, engine: Engine): Promise<boolean>; // the other text of a finished recording
+  switch_text(id: number, place: Engine): Promise<Kept>;
   transcript(id: number): Promise<Transcript | null>;
-  edit(id: number, of: number, text: string): Promise<Kept>;
-  heard(id: number, at: number, done: boolean): Promise<Kept>; // a doubtful place she dealt with, or that taken back
+  // `place`: the text she changed. Null: she has the other one in use by now, so nothing was changed.
+  edit(id: number, of: number, text: string, place: Engine): Promise<Kept | null>;
+  heard(id: number, at: number, done: boolean, place: Engine): Promise<Kept | null>; // a doubtful place she dealt with, or that taken back
   typing(on: boolean): Promise<void>;
-  restore(id: number): Promise<Kept>;
+  restore(id: number, place: Engine): Promise<Kept | null>;
   export(id: number, kind: FileKind): Promise<Exported>;
   playable(id: number): Promise<string | null>;
   open_text(id: number): Promise<boolean>;
@@ -73,7 +84,8 @@ interface PanelApi {
   open_folder(): Promise<boolean>;
   choose_folder(): Promise<boolean>;
   choose_model(name: string): Promise<boolean>;
-  set_cap(dollars: number): Promise<void>;
+  set_place(place: Engine): Promise<void>;
+  credit(): Promise<Credit>;
   save_key(key: string): Promise<boolean>;
   forget_key(): Promise<void>;
   get_model(): Promise<void>;

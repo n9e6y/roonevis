@@ -317,8 +317,3 @@ def test_a_new_key_takes_the_wrong_key_message_away_and_sends_nothing(api, monke
         assert not api.save_key("  ") and api._store.get("hold")
         assert api.save_key(" abc ") and keys == {"elevenlabs": "abc"}
         assert api._store.get("hold") is None and not api._store.get("running", False)
-    api._store.set("hold", {"kind": "cap", "engine": "online"})
-    api.set_cap(10)
-    assert api._store.get("hold")
-    api.set_cap(20)
-    assert api._store.get("hold") is None

@@ -57,12 +57,16 @@ class DemoLocal:
 class DemoOnline:
     id = "demo-online"
     dollars_per_hour = 0.20
+    takes_long = True
 
     def send(self, audio: Path, on_sent, stop) -> str:
         time.sleep(1)
         on_sent()
         time.sleep(1)
         return json.dumps({"seconds": probe(audio)})
+
+    def credit(self) -> dict:
+        return {"left": 4.15, "used": 0.85}
 
     def read(self, reply: str) -> list[Word]:
         return _words(0, json.loads(reply)["seconds"])

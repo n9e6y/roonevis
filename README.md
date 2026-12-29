@@ -59,12 +59,14 @@ uv run roonevis check
 
 | | On this computer | Online |
 |---|---|---|
-| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [ElevenLabs](https://elevenlabs.io) Scribe v3 |
+| Engine | [Shenava Koochik](https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx), through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [ElevenLabs](https://elevenlabs.io) Scribe v3, directly or through [OpenRouter](https://openrouter.ai/elevenlabs/scribe-v3) |
 | Cost | Free | About $0.20 per hour of audio (December 2026) |
 | Internet | Only to download the model | Needed |
-| Your recording | Stays on your computer | Is sent to ElevenLabs |
+| Your recording | Stays on your computer | Is sent to ElevenLabs, with an OpenRouter key by way of OpenRouter |
 
-For online use you need your own ElevenLabs key. Enter it in the app's settings or run `uv run roonevis key`. It is kept in your system's credential store, not in a file. The app shows the estimated cost before it sends anything and stops at a monthly limit you can change.
+For online use you need your own ElevenLabs or OpenRouter key. The app recognises which one it is. Enter it in the app's settings or run `uv run roonevis key`. It is kept in your system's credential store, not in a file. The app shows the estimated cost before it sends anything. With an OpenRouter key it also shows the credit left, and sends nothing if that is not enough for the recording. Set a spending limit on the key itself.
+
+A recording can have both texts, one from this computer and one from online. You switch between them where you read it, and each keeps its own corrections.
 
 Recordings often contain other people's voices. Make sure you are allowed to record and transcribe them, especially before sending them online.
 
@@ -75,7 +77,7 @@ Recordings often contain other people's voices. Make sure you are allowed to rec
 3. Neighbouring pieces are joined by comparing what both heard around the cut.
 4. Doubtful passages are marked, and the text is written as a UTF-8 `.txt` file.
 
-Online, the whole recording is sent as one small file, so steps 1 to 3 are not needed.
+Online with an ElevenLabs key, the whole recording is sent as one small file, so steps 1 to 3 are not needed. OpenRouter stops a request after 60 seconds of work, so there a long recording goes in parts of 4 to 7 minutes. They are cut, saved and joined in the same way.
 
 ## Development
 

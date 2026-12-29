@@ -22,6 +22,12 @@ class Tuning:
     context: float = 1.0
     model_window: float = 20.0
 
+    # Online, only for a service that refuses long recordings, in seconds. OpenRouter gives up after 60 seconds of work.
+    # Not measured yet: how long it needs for a part of this length.
+    online_min: float = 240.0
+    online_max: float = 420.0
+    online_context: float = 2.0
+
     # Joining, in seconds
     pair_tolerance: float = 0.7
     near: float = 0.35
@@ -43,6 +49,11 @@ class Tuning:
             raise ValueError("core_max + 2 * context is longer than the model can hear at once")
         if not 0 < self.core_min < self.core_max:
             raise ValueError("core_min must lie between 0 and core_max")
+
+    def for_parts(self) -> "Tuning":
+        """The same rules for cutting and joining, with the long parts that we send online."""
+        return replace(self, core_min=self.online_min, core_max=self.online_max, context=self.online_context,
+                       model_window=self.online_max + 2 * self.online_context)
 
 
 def load(folder: Path) -> Tuning:

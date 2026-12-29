@@ -6,6 +6,7 @@ A two-hour recording held in memory as floats takes about 460 MB. So we decode t
 
 import json
 import os
+import wave
 from collections.abc import Callable
 from pathlib import Path
 
@@ -111,6 +112,20 @@ def decode(path: Path, target: Path, stop: Callable[[], bool] = lambda: False) -
         raise AudioError("broken" if damaged else "no_sound")
     target.with_suffix(".damaged").write_text(json.dumps(damaged))  # first, so it exists whenever `target` does
     os.replace(part, target)
+
+
+def clip(pcm: Path, start: float, end: float, target: Path, stop: Callable[[], bool] = lambda: False) -> None:
+    """A small copy of one stretch, for uploading."""
+    sound = target.with_suffix(".wav")
+    first = max(0, round(start * RATE))
+    raw = np.fromfile(pcm, dtype="<i2", count=max(0, round(end * RATE) - first), offset=first * 2)
+    with wave.open(str(sound), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        out.writeframes(raw.tobytes())
+    shrink(sound, target, stop)
+    sound.unlink()
 
 
 def damaged_spots(pcm: Path) -> list[float]:
