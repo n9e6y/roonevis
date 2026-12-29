@@ -16,7 +16,7 @@ Recordings are transcribed on your own computer. You can also choose an online s
 
 ## Install it on Windows
 
-Download [Roonevis-Setup.exe](https://github.com/n9e6y/speech-to-text-fa-panel/releases/latest/download/Roonevis-Setup.exe), open it and press «نصب». It needs 64-bit Windows 10 or 11 and no administrator password.
+Download [Roonevis-Setup.exe](https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe), open it and press «نصب». It needs 64-bit Windows 10 or 11 and no administrator password.
 
 During setup it downloads the speech model (136 MB) [from its makers' page](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and checks that it is the right one. After that, the app works without internet. If the download fails, you can finish the setup and get the model later, inside the app.
 

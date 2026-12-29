@@ -63,7 +63,7 @@ jobs:
           $voice.Dispose()
       - name: Write it, with no internet and no Python, from a Persian folder
         env:
-          PATH: C:\Windows\System32;C:\Windows
+          PATH: C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0
         run: |
           $tool = "$env:APP\roonevis-tool.exe"
           foreach ($exe in $tool, "$env:APP\Roonevis.exe") { New-NetFirewallRule -DisplayName "No internet $exe" -Direction Outbound -Program $exe -Action Block | Out-Null }
