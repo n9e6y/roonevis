@@ -62,7 +62,23 @@ def test_punctuation_at_a_cut_neither_loses_nor_repeats_a_word(times):
     right = [Word("شروع", 17.02, 17.3), Word("کنم.", times[1], times[1] + 0.2), Word("آره،", 19.5, 19.8)]
     words, seam = join(left, right, 18.0, T)
     assert [w.text.strip(".") for w in words] == ["شروع", "کنم", "آره،"]
-    assert not seam.uncertain, "both heard the same words"
+    assert seam.uncertain and not seam.doubtful, "a full stop is logged. She doesn't have to listen for it."
+
+
+def test_after_the_cut_the_signs_come_from_the_side_that_heard_on():
+    left = [Word("این.", 17.5, 17.8), Word("معادله", 18.3, 18.6), Word("را.", 18.9, 19.0)]  # its sound stops here
+    right = [Word("این", 17.5, 17.8), Word("معادله", 18.3, 18.6), Word("را", 18.9, 19.0), Word("حل", 19.2, 19.4)]
+    words, seam = join(left, right, 18.0, T)
+    assert [w.text for w in words] == ["این.", "معادله", "را", "حل"]
+    assert seam.uncertain and not seam.doubtful
+
+
+@pytest.mark.parametrize("one, other", [("۵", "۵٪"), ("+۵", "-۵"), ("C", "C++"), ("خانه", "خانهٔ")])
+def test_a_sign_with_a_meaning_is_shown_to_her(one, other):
+    words, seam = join([Word(one, 18.1, 18.4)], [Word(other, 18.12, 18.4)], 18.0, T)
+    assert [w.text for w in words] == [other] and seam.doubtful
+    words, seam = join([Word(one, 17.9, 18.2)], [Word(other, 17.92, 18.2)], 18.0, T)
+    assert [w.text for w in words] == [one] and seam.doubtful
 
 
 def test_a_repeat_is_seen_through_punctuation():

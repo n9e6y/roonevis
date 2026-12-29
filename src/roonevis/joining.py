@@ -12,6 +12,9 @@ from .persian import bare
 from .tuning import Tuning
 
 
+_PUNCTUATION = str.maketrans("", "", ".,:;!?…،؛؟«»\"")  # says how it was said. Other signs can change what was said.
+
+
 @dataclass(frozen=True)
 class Seam:
     at: float
@@ -22,8 +25,8 @@ class Seam:
 def _pair(left: list[Word], right: list[Word], tolerance: float) -> list[tuple[int, int]]:
     """Pair equal words, in order, only if close in time. Most pairs win, then the closest times.
 
-    Punctuation doesn't count. The two sides often disagree about it, and a word without its pair can be written twice
-    or not at all when its two times fall on different sides of the cut.
+    Signs around a word don't count. The two sides often disagree about them, and a word without its pair can be written
+    twice or not at all when its two times fall on different sides of the cut.
     """
     n, m = len(left), len(right)
     said, again = [bare(w.text) for w in left], [bare(w.text) for w in right]
@@ -85,6 +88,12 @@ def join(left: list[Word], right: list[Word], cut: float, tuning: Tuning) -> tup
     head, rest = right[:ahead], right[ahead:]
 
     pairs = _pair(tail, head, tuning.pair_tolerance)
+    # Each side knows the signs of its own words best. After the cut the left one hears its sound end, and often writes
+    # a full stop there that nobody said. The times stay, so that the order can't change.
+    differ = [(tail[i], head[j]) for i, j in pairs if tail[i].text != head[j].text]
+    for i, j in pairs:
+        if tail[i].start >= cut:
+            tail[i] = replace(tail[i], text=head[j].text)
     paired_left = {i for i, _ in pairs}
     paired_right = {j for _, j in pairs}
     alone_left = [w for i, w in enumerate(tail) if i not in paired_left]
@@ -100,7 +109,9 @@ def join(left: list[Word], right: list[Word], cut: float, tuning: Tuning) -> tup
 
     # Words at the outer edge of the shared zone may be cut off for one side. Ignore those.
     apart = [abs(w.start - cut) for w in alone_left + alone_right]
-    seam = Seam(cut, any(a <= tuning.context - tuning.near for a in apart), any(a <= tuning.near for a in apart))
+    meaning = any(a.text.translate(_PUNCTUATION) != b.text.translate(_PUNCTUATION) for a, b in differ)
+    seam = Seam(cut, bool(differ) or any(a <= tuning.context - tuning.near for a in apart),
+                meaning or any(a <= tuning.near for a in apart))
     return settled + [w for *_, w in sorted(kept, key=lambda k: k[:3])] + rest, seam
 
 
