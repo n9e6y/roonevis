@@ -16,7 +16,7 @@ const guideFa = () => ({
     recording: "فایل صوتی", textFile: "فایل متنی", lesson: "ریاضی، جلسهٔ ۱",
     files: [
         "نام متن همان نام فایل صوتی است. اگر آن نام گرفته شده باشد، یک شماره هم می‌گیرد.",
-        "در «خواندن» می‌توانید متن را ویرایش کنید و آن را به‌صورت Word یا PDF هم ذخیره کنید.",
+        "در «خواندن» روی متن کلیک کنید و همان‌جا ویرایشش کنید. تغییرها خودشان ذخیره می‌شوند. متن را به‌صورت Word یا PDF هم می‌توانید ذخیره کنید.",
         "فایلی که بیرون از برنامه عوض کرده‌اید هیچ‌وقت بازنویسی نمی‌شود، و برداشتن از فهرست فایلی را پاک نمی‌کند.",
     ],
     compared: "مقایسه",
@@ -35,7 +35,7 @@ const guideFa = () => ({
     ],
     doubts: [
         ["رنگ روی متن", "برنامه اینجا مطمئن نبوده است. خودتان یک بار گوش کنید."],
-        ["رویش کلیک کنید", "صدا از ۲ ثانیه قبل از همان‌جا پخش می‌شود."],
+        ["رویش کلیک کنید", "صدا از ۲ ثانیه قبل از همان‌جا پخش می‌شود. بعد می‌توانید درستش کنید، پاکش کنید یا بگویید درست است."],
         ["یادتان باشد", "اشتباه ممکن است جاهای دیگر هم باشد، نه فقط اینجا."],
     ],
     happened: "چه شده", todo: "چه کار کنید",
@@ -58,7 +58,7 @@ const guideEn = () => ({
     recording: "Recording", textFile: "Text file", lesson: "ریاضی، جلسهٔ ۱",
     files: [
         "The text has the same name as the recording. If that name is taken, it also gets a number.",
-        "In “Read” you can edit a text, and also save it as Word or PDF.",
+        "In “Read”, click on the text and edit it right there. Changes save by themselves. You can also save the text as Word or PDF.",
         "A file you changed outside the app is never overwritten, and removing something from the list deletes no file.",
     ],
     compared: "Compared",
@@ -77,7 +77,7 @@ const guideEn = () => ({
     ],
     doubts: [
         ["The highlight", "The app was not sure here. Listen to it once yourself."],
-        ["Click on it", "The sound plays from 2 seconds before that place."],
+        ["Click on it", "The sound plays from 2 seconds before that place. Then you can edit it, delete it or say that it is right."],
         ["Remember", "Mistakes can be in other places too, not only here."],
     ],
     happened: "What happened", todo: "What to do",

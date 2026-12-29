@@ -275,6 +275,7 @@ async function read(id) {
         forgetTyped(id);
     if (text.behind)
         notice(say().editKept);
+    steps = [];
     reading = { ...text, spot: -1, editing: false };
     triedCopy = false;
     wanted = undefined;
@@ -309,13 +310,16 @@ let saving = Promise.resolve(); // one at a time, or an older text could arrive 
 let afterSave = () => { };
 const keyOf = (id, of) => `${id}/${of}`;
 const waiting = (id) => [...unsaved.values()].some((t) => t.id === id);
-function type(id, of, text) {
+const typedIn = (id, of) => { const t = typed.get(keyOf(id, of)); return t && "text" in t ? t : undefined; };
+const type = (id, of, text) => change(keyOf(id, of), { id, of, text });
+const hear = (id, at, done) => change(`${id}@${at}`, { id, at, done });
+function change(key, what) {
     if (!unsaved.size) {
         typingSince = Date.now();
         api().typing(true);
     } // closing the window waits for it
-    typed.set(keyOf(id, of), { id, of, text });
-    unsaved.set(keyOf(id, of), { id, of, text });
+    typed.set(key, what);
+    unsaved.set(key, what);
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(saveEdits, Date.now() - typingSince > 3000 ? 0 : 800); // also when she never pauses
 }
@@ -326,25 +330,29 @@ function saveEdits() {
     if (!changes.length)
         return saving;
     return (saving = saving.then(async () => {
+        let drawAgain = false; // once, after all of them: a text and its doubtful place change together
         for (const [key, change] of changes) {
             try {
-                const kept = await api().edit(change.id, change.of, change.text);
+                const kept = "text" in change ? await api().edit(change.id, change.of, change.text) : await api().heard(change.id, change.at, change.done);
+                change.kept = true;
                 if (kept.text.behind)
                     notice(say().editKept);
                 if (kept.other)
                     notice(say().otherFile(kept.other));
                 if (reading?.id === change.id) {
                     Object.assign(reading, kept.text);
-                    afterSave();
+                    drawAgain = true;
                 }
             }
             catch (error) {
                 console.error(error);
                 notice(say().editNotKept);
-                if (typed.get(key) !== undefined && typed.get(key).text === change.text && !unsaved.has(key))
+                if (typed.get(key) === change && !unsaved.has(key))
                     unsaved.set(key, change); // never an older text
             }
         }
+        if (drawAgain)
+            afterSave();
         if (!unsaved.size)
             await api().typing(false);
         else {
@@ -358,6 +366,17 @@ function forgetTyped(id) {
         for (const [key, t] of list)
             if (t.id === id)
                 list.delete(key);
+}
+async function editAll() {
+    const id = reading.id;
+    await saveEdits();
+    if (reading?.id !== id)
+        return;
+    if (!waiting(id))
+        forgetTyped(id);
+    steps = [];
+    reading.editing = true;
+    draw();
 }
 async function finishEditing() {
     const id = reading.id;
@@ -381,6 +400,7 @@ async function undoEdits() {
     if (!(await ask(w.undoTitle, [], w.undoText, w.undoYes, w.undoNo)))
         return;
     forgetTyped(id);
+    steps = [];
     await saving;
     await act(async () => {
         const kept = await api().restore(id);
@@ -415,6 +435,30 @@ async function saveAs(kind) {
         making = false;
     }
 }
+let steps = [];
+let stepBack = () => { };
+document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.code !== "KeyZ" || view !== "read" || reading.editing)
+        return;
+    if (e.target.closest("textarea, [contenteditable]"))
+        return; // there it takes back letters
+    e.preventDefault();
+    stepBack();
+});
+// Leaving a field saves it and draws it again. Not between pressing and letting go of the mouse: the click would be lost.
+let pressed = false, whenLetGo = null;
+const calmly = (work) => { if (pressed)
+    whenLetGo = work;
+else
+    work(); };
+document.addEventListener("pointerdown", () => { pressed = true; }, true);
+for (const end of ["pointerup", "pointercancel"])
+    document.addEventListener(end, () => setTimeout(() => {
+        pressed = false;
+        const work = whenLetGo;
+        whenLetGo = null;
+        work?.();
+    }), true);
 function blocksOf(text) {
     const blocks = [];
     for (const p of text.paragraphs) {
@@ -424,12 +468,13 @@ function blocksOf(text) {
         if (block?.of === p.of)
             block.text += "\n";
         else
-            blocks.push((block = { of: p.of, start: p.start, text: "", doubts: [] }));
+            blocks.push((block = { of: p.of, start: p.start, text: "", runs: [], doubts: [] }));
         for (const r of p.runs) {
             if (r.text && block.text && !block.text.endsWith("\n"))
                 block.text += " ";
             const from = block.text.length;
             block.text += r.text;
+            block.runs.push({ at: r.at, from, to: block.text.length });
             if (r.at !== null)
                 block.doubts.push({ at: r.at, from, to: block.text.length });
         }
@@ -470,21 +515,191 @@ function readScreen() {
         showKeys();
     }
     const blocks = () => blocksOf(text).map((block) => {
-        const box = el("textarea", { value: typed.get(keyOf(text.id, block.of))?.text ?? block.text, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
+        const box = el("textarea", { value: typedIn(text.id, block.of)?.text ?? block.text, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
             oninput: () => { grow(box); type(text.id, block.of, box.value); }, onblur: () => saveEdits() });
         boxes.set(block.of, box);
         return el("div", { class: "part" }, clockAt(block.start), box);
     });
-    const parts = editing ? blocks() : text.paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" }, clockAt(p.start), el("p", { lang: "fa", dir: "rtl" }, p.runs.map((r, i) => {
-        const space = i ? " " : "";
-        if (r.at === null)
-            return space + r.text;
-        const index = doubts.length;
-        // A link, because a button can't wrap over two lines.
-        const node = el("a", { href: "#", role: "button", class: "doubt", title: `${w.doubt[r.reason]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`, onclick: (e) => { e.preventDefault(); show(index); } }, r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason]}]`), "\u2060", doubtSign());
-        doubts.push({ node, tick: tickAt(r.at), at: r.at, reach: () => node.scrollIntoView({ block: "center" }) });
-        return [space, node];
-    }))));
+    // Reading. A click on a doubtful place plays it and offers what she can do. A click on other words opens their paragraph.
+    // Only a paragraph that changed is drawn again, and never the one she is typing in, so she doesn't lose her place.
+    let typingIn = null;
+    let chosen = null; // the doubtful place with the frame
+    let reached = -1; // the last one she was at, also when it is gone: the next one comes after it
+    let offerLater = false;
+    const offsets = new WeakMap(); // where plain words are in their paragraph
+    const tools = el("div", { class: "tools", role: "toolbar", hidden: true });
+    const groups = editing ? [] : [...new Set(text.paragraphs.map((p) => p.of))].map((of) => ({ of, box: el("div", { class: "group" }), drawn: "", doubts: [] }));
+    // What she typed there and Python doesn't have yet. Until then the paragraph on screen is older than her text.
+    const notKept = (g) => { const t = g.of === null ? undefined : typedIn(text.id, g.of); return t && !t.kept ? t.text : undefined; };
+    function lay() {
+        const blocks = new Map(blocksOf(text).map((b) => [b.of, b]));
+        for (const g of groups) {
+            const mine = text.paragraphs.filter((p) => p.of === g.of), now = JSON.stringify(mine);
+            if (g === typingIn || g.drawn === now)
+                continue;
+            if (notKept(g) !== undefined) {
+                if (!g.box.querySelector("textarea, .typing"))
+                    openBox(g, blocks.get(g.of));
+                continue;
+            } // not saved yet: keep showing her words
+            g.drawn = now;
+            drawGroup(g, mine, g.of === null ? undefined : blocks.get(g.of));
+        }
+        for (const d of doubts)
+            d.tick.remove();
+        doubts = groups.flatMap((g) => g.doubts);
+        track.append(...doubts.map((d) => d.tick));
+        text.spot = doubts.findLastIndex((d) => d.at <= reached);
+        const again = doubts.find((d) => d.at === chosen);
+        for (const n of [again?.node, again?.tick])
+            n?.classList.add("now");
+        if (again?.node && (offerLater || !tools.hidden))
+            again.offer();
+        undo.hidden = !text.edited;
+        showKeys();
+    }
+    function drawGroup(g, paragraphs, block) {
+        let n = 0;
+        g.doubts = [];
+        g.box.replaceChildren(...paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" }, clockAt(p.start), el("p", { lang: "fa", dir: "rtl", title: block && w.clickToEdit, class: block && "typable", onclick: (e) => {
+                if (block && !e.target.closest(".doubt, .typing") && getSelection().isCollapsed)
+                    openBox(g, block, caretAt(e, block)); // selecting is for copying
+            } }, p.runs.map((r, i) => {
+            const space = i ? " " : "", { from, to } = block?.runs[n++] ?? { from: 0, to: 0 };
+            if (r.at === null) {
+                const words = document.createTextNode(space + r.text);
+                offsets.set(words, from - space.length);
+                return words;
+            }
+            const at = r.at;
+            // A link, because a button can't wrap over two lines.
+            const node = el("a", { href: "#", role: "button", class: "doubt", title: `${w.doubt[r.reason]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`, onclick: (e) => {
+                    e.preventDefault();
+                    show(doubts.findIndex((d) => d.at === at));
+                    if (!e.detail)
+                        tools.querySelector("button")?.focus({ preventScroll: true }); // with the keyboard
+                } }, r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason]}]`), "\u2060", doubtSign());
+            g.doubts.push({ node, tick: tickAt(at), at, reach: () => node.scrollIntoView({ block: "center" }), offer: () => offer(g, node, at, r.text, block, from, to) });
+            return [space, node];
+        })))));
+    }
+    const caretAt = (e, block) => {
+        const spot = document.caretPositionFromPoint?.(e.clientX, e.clientY), range = spot ? null : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+        const node = spot?.offsetNode ?? range?.startContainer, start = node && offsets.get(node);
+        return start === undefined ? block.text.length : Math.max(0, start + (spot?.offset ?? range?.startOffset ?? 0));
+    };
+    // She left a field. `after` is null when nothing changed.
+    function leave(g, before, after, at = null) {
+        if (typingIn === g)
+            typingIn = null;
+        g.drawn = "";
+        if (after !== null)
+            steps.push({ of: g.of, before, after, at });
+        if (after !== null && at !== null) {
+            hear(text.id, at, true);
+            chosen = null;
+        }
+        if (unsaved.size)
+            saveEdits();
+        else
+            calmly(lay);
+    }
+    function openBox(g, block, caret) {
+        const before = notKept(g) ?? block.text;
+        const box = el("textarea", { class: "here", value: before, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
+            oninput: () => { grow(box); type(text.id, block.of, box.value); },
+            onfocus: () => { typingIn = g; tools.hidden = true; },
+            onblur: () => leave(g, before, box.value === before ? null : box.value),
+            onkeydown: (e) => { if (e.key === "Escape")
+                box.blur(); } });
+        for (const d of g.doubts) {
+            d.node = undefined;
+            d.offer = undefined;
+            d.reach = () => box.scrollIntoView({ block: "center" });
+        }
+        g.drawn = "";
+        g.box.replaceChildren(el("div", { class: "part" }, clockAt(block.start), box));
+        grow(box);
+        if (caret === undefined)
+            return;
+        box.focus({ preventScroll: true });
+        box.setSelectionRange(caret, caret);
+    }
+    // What she can do with one doubtful place, right under it.
+    function offer(g, node, at, words, block, from, to) {
+        if (!node.isConnected)
+            return; // drawn again in the meantime, for example in the other language
+        offerLater = notKept(g) !== undefined;
+        if (offerLater) {
+            tools.hidden = true;
+            return;
+        } // an instant, until the change before this one is saved
+        const tool = (picture, name, onclick) => el("button", { type: "button", onclick }, icon(picture, 17), name);
+        const withWords = (now) => block ? [block.text.slice(0, from), now, block.text.slice(to)].join(" ").replace(/ +/g, " ") : "";
+        const settle = (said, now) => {
+            const before = block?.text ?? "", after = now === words ? before : withWords(now);
+            steps.push({ of: g.of, before, after, at });
+            if (after !== before)
+                type(text.id, g.of, after);
+            hear(text.id, at, true);
+            chosen = null;
+            saveEdits();
+            tools.replaceChildren(el("span", { role: "status" }, said), el("button", { type: "button", onclick: () => stepBack() }, w.undo));
+            page.focus({ preventScroll: true });
+        };
+        const write = () => {
+            tools.hidden = true;
+            const before = block.text;
+            let cancelled = false, ended = false, changed = false;
+            const clean = () => field.innerText.replace(/\s+/g, " ").trim();
+            const field = el("span", { class: "typing", role: "textbox", "aria-label": w.fix, contentEditable: "plaintext-only", spellcheck: false,
+                onfocus: () => { ended = false; typingIn = g; },
+                oninput: () => { changed = true; type(text.id, block.of, withWords(clean())); },
+                onkeydown: (e) => {
+                    if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape"))
+                        return;
+                    e.preventDefault();
+                    cancelled = e.key === "Escape";
+                    field.blur();
+                },
+                onblur: () => {
+                    if (ended)
+                        return;
+                    ended = true;
+                    if (changed && (cancelled || clean() === words))
+                        type(text.id, block.of, before); // some of it may be saved already
+                    leave(g, before, changed && !cancelled && clean() !== words ? withWords(clean()) : null, at);
+                } }, words);
+            node.replaceWith(field);
+            field.focus({ preventScroll: true });
+            getSelection().selectAllChildren(field);
+        };
+        tools.setAttribute("aria-label", w.thisDoubt);
+        tools.replaceChildren(...flat([block && tool(PENCIL, words ? w.fix : w.write, write),
+            tool(BIN, words ? w.bin : w.noise, () => settle(words ? w.binned : w.settled, "")), words && tool(TICK, w.right, () => settle(w.settled, words))]));
+        tools.onkeydown = (e) => { if (e.key === "Escape") {
+            tools.hidden = true;
+            node.focus();
+        } };
+        tools.hidden = false;
+        const line = [...node.getClientRects()].at(-1), frame = page.getBoundingClientRect();
+        tools.style.top = `${line.bottom - frame.top + page.scrollTop + 7}px`;
+        tools.style.left = `${Math.max(8, Math.min(line.right - frame.left - page.clientLeft, page.clientWidth - 8) - tools.offsetWidth)}px`;
+    }
+    if (!editing)
+        stepBack = () => {
+            const step = steps.pop();
+            if (!step)
+                return;
+            if (step.after !== step.before)
+                type(text.id, step.of, step.before);
+            if (step.at !== null) {
+                hear(text.id, step.at, false);
+                chosen = reached = step.at;
+            }
+            tools.hidden = true;
+            saveEdits();
+        };
     const counter = el("span", { class: "counter" }, whole(doubts.length));
     function show(index, listen = true) {
         if (!doubts.length)
@@ -493,9 +708,12 @@ function readScreen() {
             n?.classList.toggle("now", on); };
         mark(false);
         text.spot = (index + doubts.length) % doubts.length;
+        chosen = reached = doubts[text.spot].at;
         mark(true);
         counter.textContent = `${whole(text.spot + 1)} / ${whole(doubts.length)}`;
         doubts[text.spot].reach();
+        tools.hidden = true;
+        doubts[text.spot].offer?.();
         if (listen)
             playFrom(doubts[text.spot].at - 2);
     }
@@ -525,26 +743,37 @@ function readScreen() {
     const keys = el("div", { class: "keys" });
     function showKeys() {
         counter.textContent = text.spot < 0 ? whole(doubts.length) : `${whole(text.spot + 1)} / ${whole(doubts.length)}`;
+        if (doubts.length && counter.isConnected)
+            return; // the button keeps the focus
         keys.replaceChildren(play, doubts.length
             ? el("button", { type: "button", class: "next", onclick: () => show(text.spot + 1) }, el("span", {}, w.nextDoubt), counter)
             : el("p", {}, w.noDoubts));
     }
-    showKeys();
-    track.append(picture, ...doubts.map((d) => d.tick), handle, seek);
     const undo = link(w.undoAll, undoEdits, "", { hidden: !text.edited });
-    afterSave = () => { };
-    if (editing) {
+    track.append(picture, handle, seek);
+    if (!editing) {
+        const spot = text.spot;
+        lay();
+        text.spot = spot; // after changing the language she is still where she was
+        reached = doubts[spot]?.at ?? -1;
+        showKeys();
+        afterSave = () => calmly(lay);
+        page.addEventListener("click", (e) => { if (!e.composedPath().includes(tools) && !e.target.closest(".doubt"))
+            tools.hidden = true; }); // the button itself may be gone already
+    }
+    else {
+        showKeys();
         afterSave = () => { layDoubts(); undo.hidden = !text.edited; };
         layDoubts();
         requestAnimationFrame(() => boxes.forEach(grow)); // their height is known only on the page
     }
     if (text.spot >= 0)
         requestAnimationFrame(() => show(text.spot, false)); // after changing the language, or beginning to edit
-    page.append(el("div", { class: "sheet", dir: "rtl" }, parts));
+    page.append(el("div", { class: "sheet", dir: "rtl" }, editing ? blocks() : groups.map((g) => g.box)), tools);
     const file = (work) => async () => { if (!(await work(text.id)))
         notice(w.textGone); };
     return [el("div", { class: "reading" }, el("section", {}, el("div", { class: "side head" }, el("h1", {}, el("bdi", {}, text.name)), el("div", { class: "row" }, editing ? [link(w.editDone, finishEditing), undo]
-            : [text.paragraphs.some((p) => p.of !== null) && link(w.edit, () => { text.editing = true; draw(); }),
+            : [text.paragraphs.some((p) => p.of !== null) && link(w.edit, editAll), undo,
                 link(w.asWord, () => saveAs("docx")), link(w.asPdf, () => saveAs("pdf")),
                 link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))])), page), text.sound
             ? el("aside", { class: "player", "aria-label": w.play }, track, keys)

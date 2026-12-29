@@ -192,7 +192,7 @@ class Api:
             return None
         words, marks = result
         breaks, texts = self._store.edits(id) or (output.breaks(words, self._tuning), {})
-        return *editing.apply(words, marks, breaks, texts), breaks, texts
+        return *editing.apply(words, marks, breaks, texts, self._store.heard(id)), breaks, texts
 
     def transcript(self, id: int) -> dict | None:
         self._catch_up(id)
@@ -219,7 +219,7 @@ class Api:
         file = self._store.file(id)
         source = Path(file["path"])
         return {"id": id, "name": file["name"], "seconds": file["duration"], "paragraphs": shown,
-                "sound": source.as_uri() if source.exists() else None, "edited": bool(texts),
+                "sound": source.as_uri() if source.exists() else None, "edited": bool(texts or self._store.heard(id)),
                 "behind": bool(file["behind"]),
                 "text_exists": Path(file["text_path"]).exists()}
 
@@ -235,17 +235,26 @@ class Api:
                 texts.pop(of, None)
             else:
                 texts[of] = text
-            return self._keep(id, breaks, texts)
+            return self._keep(id, breaks, texts, self._store.heard(id))
+
+    def heard(self, id: int, at: float, done: bool = True) -> dict:
+        """She listened to the doubtful place that starts at `at`: it is right, or only noise. False takes that back."""
+        with self._writing:
+            found = self._edited(id)
+            if not found or at not in [m.start for m in self._store.result(id)[1]]:
+                raise ValueError("no doubtful place there")
+            heard = self._store.heard(id)
+            return self._keep(id, found[2], found[3], heard | {at} if done else heard - {at})
 
     def restore(self, id: int) -> dict:
         """Back to what the engine wrote."""
         with self._writing:
-            return self._keep(id, self._edited(id)[2], {})
+            return self._keep(id, self._edited(id)[2], {}, frozenset())
 
-    def _keep(self, id: int, breaks: list[int], texts: dict[int, str]) -> dict:
+    def _keep(self, id: int, breaks: list[int], texts: dict[int, str], heard: frozenset[float]) -> dict:
         words, marks = self._store.result(id)
-        _, left = editing.apply(words, marks, breaks, texts)
-        self._store.save_edits(id, breaks, texts, len(left))
+        _, left = editing.apply(words, marks, breaks, texts, heard)
+        self._store.save_edits(id, breaks, texts, heard, len(left))
         other = self._catch_up(id)
         return {"text": self._transcript(id), "other": other}
 

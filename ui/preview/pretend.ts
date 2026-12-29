@@ -89,16 +89,41 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
   }
 
-  // What she typed replaces the paragraph, without its doubtful places. The real rules are in editing.py.
-  const edits = new Map<number, Map<number, string>>();
+  // What she typed replaces the part of the paragraph that she changed, with its doubtful places. The real rules are in editing.py.
+  type Paragraphs = Transcript["paragraphs"];
+  const edits = new Map<number, Map<number, Paragraphs>>(), settled = new Map<number, Set<number>>(), seen = new Map<string, Paragraphs>();
+  const textOf = (list: Paragraphs) => list.map((p) => p.runs.map((r) => r.text).join(" ").split(/ +/).filter(Boolean).join(" ")).join("\n");
   function transcript(id: number): Transcript {
-    const text = heard(id), mine = edits.get(id);
-    return { ...text, edited: !!mine?.size, paragraphs: text.paragraphs.flatMap((p): Transcript["paragraphs"] => {
-      const typed = mine?.get(p.of!);
-      return typed === undefined ? [p] : typed.split("\n").filter((t, i) => t.trim() || !i).map((t) => ({ ...p, runs: t.trim() ? [{ text: t.trim(), at: null, reason: null }] : [] }));
-    }) };
+    const text = original(id), mine = edits.get(id), done = settled.get(id);
+    const settle = (runs: Run[]) => runs.flatMap((r): Run[] => (r.at === null || !done?.has(r.at) ? [r] : r.text ? [{ text: r.text, at: null, reason: null }] : []));
+    const paragraphs = text.paragraphs.flatMap((p) => mine?.get(p.of!) ?? [p]).map((p) => ({ ...p, runs: settle(p.runs) }));
+    now.files.find((f) => f.id === id)!.marks = paragraphs.flatMap((p) => p.runs).filter((r) => r.at !== null).length;
+    return { ...text, edited: !!mine?.size || !!done?.size, paragraphs };
   }
-  function heard(id: number): Transcript {
+  function edit(id: number, of: number, typed: string): void {
+    if (!edits.has(id)) edits.set(id, new Map());
+    const mine = edits.get(id)!, first = original(id).paragraphs.filter((p) => p.of === of), before = mine.get(of) ?? first;
+    const lines = typed.split("\n").map((l) => l.split(/\s+/).filter(Boolean).join(" ")).filter((l, i) => l || !i), key = (t: string) => `${id}/${of}/${t}`;
+    seen.set(key(textOf(before)), before); // so that taking a step back brings its doubtful places back too
+    const known = lines.join("\n") === textOf(first) ? first : seen.get(key(lines.join("\n")));
+    if (known) { known === first ? mine.delete(of) : mine.set(of, known); return; }
+    if (lines.length > 1 || before.length > 1) { mine.set(of, lines.map((t) => ({ ...first[0], runs: t ? [{ text: t, at: null, reason: null }] : [] }))); return; }
+    const words = lines[0].split(" ").filter(Boolean), old = before[0].runs.flatMap((r): Run[] => (r.text ? r.text.split(" ").map((t) => ({ ...r, text: t })) : [r]));
+    const said = old.filter((r) => r.text).length;
+    let same = 0, end = 0;
+    while (same < Math.min(said, words.length) && old.filter((r) => r.text)[same].text === words[same]) same++;
+    while (end < Math.min(said, words.length) - same && old.filter((r) => r.text).at(-1 - end)!.text === words.at(-1 - end)) end++;
+    let n = 0;
+    const head: Run[] = [], tail: Run[] = [];
+    for (const r of old) { if (r.text) n++; if (n <= same) head.push(r); else if (n > said - end) tail.push(r); }
+    const runs: Run[] = [];
+    for (const r of [...head, ...words.slice(same, words.length - end).map((t): Run => ({ text: t, at: null, reason: null })), ...tail]) {
+      const last = runs.at(-1);
+      if (last && last.at === r.at && last.text && r.text) last.text += ` ${r.text}`; else runs.push({ ...r });
+    }
+    mine.set(of, [{ ...before[0], runs }]);
+  }
+  function original(id: number): Transcript {
     const file = now.files.find((f) => f.id === id)!;
     if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true };
     const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
@@ -133,12 +158,16 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     settle: async (id, engine) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine }); now.running = true; },
     transcript: async (id) => transcript(id),
     edit: async (id, of, text) => {
-      if (!edits.has(id)) edits.set(id, new Map());
-      edits.get(id)!.set(of, text);
+      edit(id, of, text);
+      return { text: transcript(id), other: null };
+    },
+    heard: async (id, at, done) => {
+      if (!settled.has(id)) settled.set(id, new Set());
+      if (done) settled.get(id)!.add(at); else settled.get(id)!.delete(at);
       return { text: transcript(id), other: null };
     },
     typing: async () => {},
-    restore: async (id) => { edits.delete(id); return { text: transcript(id), other: null }; },
+    restore: async (id) => { edits.delete(id); settled.delete(id); return { text: transcript(id), other: null }; },
     export: async (id, kind) => {
       const name = `${now.files.find((f) => f.id === id)!.name}.${kind}`;
       onlyHere(`no file was made (${name})`);

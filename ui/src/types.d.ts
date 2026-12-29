@@ -63,6 +63,7 @@ interface PanelApi {
   settle(id: number, engine: Engine): Promise<void>;
   transcript(id: number): Promise<Transcript | null>;
   edit(id: number, of: number, text: string): Promise<Kept>;
+  heard(id: number, at: number, done: boolean): Promise<Kept>; // a doubtful place she dealt with, or that taken back
   typing(on: boolean): Promise<void>;
   restore(id: number): Promise<Kept>;
   export(id: number, kind: FileKind): Promise<Exported>;

@@ -200,5 +200,8 @@ def describe() -> dict[str, str]:
         facts["graphics"] = ask("(Get-CimInstance Win32_VideoController).Name")
     else:
         facts["memory (GB)"] = f"{os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**30:.1f}"
+    import keyring
+
+    facts["key store"] = keyring.get_keyring().name
     facts["free disk (GB)"] = f"{shutil.disk_usage(data_folder()).free / 2**30:.0f}"
     return facts

@@ -1,0 +1,123 @@
+# Builds Roonevis-Setup.exe and tries it on another Windows: install, write a recording without internet, open, uninstall.
+# A tag like v0.2.0 also puts it on the releases page. The speech model is never in it: setup fetches it from its makers.
+name: Installer
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths: ["installer/**", "src/**", "uv.lock", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: ./installer/build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: setup
+          path: dist/Roonevis-Setup.exe
+          compression-level: 0
+
+  try:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APP: C:\Users\runneradmin\AppData\Local\Programs\Roonevis
+      DATA: C:\Users\runneradmin\AppData\Local\Roonevis
+    steps:
+      - uses: actions/checkout@v7.0.1 # only for the picture script
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: setup
+      - name: What she sees first
+        run: |
+          $setup = Start-Process ./Roonevis-Setup.exe -PassThru
+          Start-Sleep 8
+          ./installer/picture.ps1 setup.png
+          taskkill /T /F /PID $setup.Id
+      - name: Install without a question
+        run: |
+          $done = Start-Process ./Roonevis-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$PWD\install.log" -Wait -PassThru
+          if ($done.ExitCode) { throw "Setup ended with $($done.ExitCode)" }
+          Get-ChildItem "$env:DATA\models" -Recurse -File | Format-Table Name, Length
+          if (!(Test-Path "$env:DATA\models\shenava-transducer\encoder.int8.onnx")) { throw "The model did not arrive" }
+          if ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk).Count -lt 1) { throw "No picture on the desktop" }
+          "{0:N0} MB installed" -f ((Get-ChildItem $env:APP -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: Speak a recording
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice.SetOutputToWaveFile("$PWD\lesson.wav")
+          $voice.Speak("Salaam. Emrooz darse riyaazi daarim. Lotfan daftar haa raa baaz konid. " * 4)
+          $voice.Dispose()
+      - name: Write it, with no internet and no Python, from a Persian folder
+        env:
+          PATH: C:\Windows\System32;C:\Windows
+        run: |
+          $tool = "$env:APP\roonevis-tool.exe"
+          foreach ($exe in $tool, "$env:APP\Roonevis.exe") { New-NetFirewallRule -DisplayName "No internet $exe" -Direction Outbound -Program $exe -Action Block | Out-Null }
+          & $tool check
+          if ($LASTEXITCODE) { throw "check failed" }
+          $folder = "$env:USERPROFILE\درس‌های من"
+          New-Item -ItemType Directory $folder | Out-Null
+          Move-Item lesson.wav "$folder\جلسهٔ ۱.wav"
+          & $tool transcribe "$folder\جلسهٔ ۱.wav" --out "$folder\متن‌ها"
+          if ($LASTEXITCODE) { throw "transcribe failed" }
+          Get-Content "$folder\متن‌ها\جلسهٔ ۱.txt" -Encoding utf8
+          & $tool panel --demo 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "The demo can be reached" }
+          exit 0
+      - name: Open it from the desktop
+        run: |
+          Start-Process (Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk)[0].FullName
+          Start-Sleep 20
+          ./installer/picture.ps1 app.png
+          if (!(Get-Process Roonevis -ErrorAction SilentlyContinue)) { throw "The app closed by itself" }
+          Get-Content "$env:DATA\logs\*" -ErrorAction SilentlyContinue | Select-Object -Last 20
+      - name: Install over it while it is open
+        run: |
+          $done = Start-Process ./Roonevis-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$PWD\again.log" -Wait -PassThru
+          if ($done.ExitCode) { throw "Setup ended with $($done.ExitCode)" }
+          if (Select-String -Path again.log -Pattern 'Downloading temporary file') { throw "It downloaded the model again" }
+          & "$env:APP\roonevis-tool.exe" --version
+      - name: Uninstall
+        run: |
+          Stop-Process -Name Roonevis -Force -ErrorAction SilentlyContinue
+          Start-Process "$env:APP\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 5
+          if (Test-Path "$env:APP\Roonevis.exe") { throw "The app is still there" }
+          if (Test-Path "$env:DATA\models") { throw "The model is still there" }
+          if (!(Test-Path "$env:DATA\roonevis.sqlite")) { throw "Her list is gone" }
+          if (!(Test-Path "$env:USERPROFILE\درس‌های من\متن‌ها\جلسهٔ ۱.txt")) { throw "Her text is gone" }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: tried
+          path: |
+            *.png
+            *.log
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: setup
+      - run: gh release create "$GITHUB_REF_NAME" Roonevis-Setup.exe --repo "$GITHUB_REPOSITORY" --title "Roonevis ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

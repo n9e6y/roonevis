@@ -5,6 +5,7 @@ thing twice changes nothing, and going back to the original is always possible.
 """
 
 import re
+from collections.abc import Collection
 from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import NamedTuple
@@ -33,13 +34,16 @@ def _spread(texts: list[str], start: float, end: float) -> list[Word]:
     return [Word(t, start + i * step, start + (i + 1) * step) for i, t in enumerate(texts)]
 
 
-def apply(words: list[Word], marks: list[Mark], breaks: list[int], texts: dict[int, str]) -> tuple[list[Part], list[Mark]]:
+def apply(words: list[Word], marks: list[Mark], breaks: list[int], texts: dict[int, str],
+          heard: Collection[float] = ()) -> tuple[list[Part], list[Mark]]:
     """The paragraphs as she left them, and the doubtful places she has not dealt with.
 
     `breaks` are the positions where the engine's paragraphs begin, `texts` what she typed, by paragraph.
     A word she kept keeps its time. A doubtful place is dealt with when she changed, removed or added a word in it.
     Between two words we can't know which place she meant, so places there go only if she wrote enough to fill them
     all. A mark too many costs her a click. A mark too few hides speech that nobody wrote.
+
+    `heard` are the places she dealt with one by one, by where they start: those are gone whatever the text says.
     """
     parts: list[Part] = []
     gone: list[Word] = []
@@ -68,6 +72,9 @@ def apply(words: list[Word], marks: list[Mark], breaks: list[int], texts: dict[i
                 if inside and written * SLOWEST >= sum(k.end - k.start for k in inside):
                     settled += inside
                     start, end = max(start, inside[0].start), max(start, min(end, inside[-1].end))
+                elif hers := [k for k in inside if k.start in heard]:  # she typed there, so not in another place in this pause
+                    start = max(start, hers[0].start)
+                    end = max(start, min(end, hers[0].end, start + SLOWEST * (n - m)))
                 else:
                     end = max(start, min(end, start + WORD * (n - m)))
                 settled += around
@@ -81,5 +88,5 @@ def apply(words: list[Word], marks: list[Mark], breaks: list[int], texts: dict[i
             mine = now[at : at + len(line)]
             parts.append(Part(of, mine[0].start if at else words[a].start, mine))
             at += len(line)
-    left = [m for m in marks if m not in settled and not any(w.start < m.end and m.start < w.end for w in gone)]
+    left = [m for m in marks if m not in settled and m.start not in heard and not any(w.start < m.end and m.start < w.end for w in gone)]
     return parts, left

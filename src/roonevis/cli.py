@@ -129,6 +129,7 @@ def key(args) -> int:
 
 
 def main() -> int:
+    installed = getattr(sys, "frozen", False)  # the version she gets has no pretend engines
     multiprocessing.freeze_support()
     if sys.stdout and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -137,15 +138,17 @@ def main() -> int:
     commands = parser.add_subparsers(required=True)
 
     one = commands.add_parser("panel", help="open the window")
-    one.add_argument("--demo", action="store_true", help="pretend engines: no model, no key, a sample text")
-    one.set_defaults(run=panel)
+    if not installed:
+        one.add_argument("--demo", action="store_true", help="pretend engines: no model, no key, a sample text")
+    one.set_defaults(run=panel, demo=False)
 
     one = commands.add_parser("transcribe", help="write recordings from the command line")
     one.add_argument("paths", nargs="+", type=Path)
     one.add_argument("--out", type=Path)
     one.add_argument("--engine", choices=("local", "online"), default="local")
-    one.add_argument("--demo", action="store_true")
-    one.set_defaults(run=transcribe)
+    if not installed:
+        one.add_argument("--demo", action="store_true")
+    one.set_defaults(run=transcribe, demo=False)
 
     commands.add_parser("check", help="describe this computer and measure its speed").set_defaults(run=check)
     one = commands.add_parser("get-model", help="download the local model")

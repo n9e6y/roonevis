@@ -48,6 +48,14 @@ def test_replacing_two_words_keeps_the_mark_in_the_pause_between_them():
     assert editing.apply(words, [pause], [0], {0: "سه چهار"})[1] == [pause]
 
 
+def test_a_place_she_dealt_with_herself_is_gone_and_the_others_stay():
+    assert editing.apply(WORDS, MARKS, BREAKS, {}, {1}) == ([*editing.apply(WORDS, MARKS, BREAKS, {})[0]], MARKS[1:])
+    words, marks = [Word("یک", 0, 1), Word("دو", 90, 91)], [Mark(5, 8, "damaged"), Mark(20, 80, "unwritten")]
+    parts, left = editing.apply(words, marks, [0], {0: "یک نو دو"}, {20})
+    assert left == marks[:1], "one word can't fill a minute, but she said which place she meant"
+    assert 20 <= parts[0].words[1].start < parts[0].words[1].end <= 80, "so the word is there, and not in the other place"
+
+
 def test_a_paragraph_can_be_split_and_emptied():
     parts, _ = editing.apply(WORDS, [], BREAKS, {0: "سلام\n\nبچه‌ها خوبید\n", 1: "  "})
     assert texts(parts) == ["سلام", "بچه‌ها خوبید", ""] and [p.of for p in parts] == [0, 0, 1]
@@ -95,6 +103,42 @@ def test_an_edit_reaches_the_file_the_screen_and_the_count_and_can_be_undone(api
     assert not api.restore(api.id)["text"]["edited"]
     assert api.text.read_text("utf-8") == before and api._store.file(api.id)["marks"] == 3
     assert list((tmp_path / "texts").iterdir()) == [api.text]
+
+
+def marks_on_screen(text):
+    return [r["at"] for p in text["paragraphs"] for r in p["runs"] if r["at"] is not None]
+
+
+def test_a_place_can_be_ticked_and_unticked_without_touching_the_text(api, tmp_path):
+    before = api.text.read_text("utf-8")
+    answer = api.heard(api.id, 5)  # sound without words: only noise
+    assert marks_on_screen(answer["text"]) == [1, 11] and answer["text"]["edited"] and api._store.file(api.id)["marks"] == 2
+    assert Api(tmp_path, demo=True).transcript(api.id) == answer["text"], "also after a restart"
+    assert api._store.result(api.id)[1] == MARKS, "the engine's marks stay, so nothing is hidden for good"
+    api.heard(api.id, 5)  # twice is the same as once
+    assert marks_on_screen(api.heard(api.id, 5, False)["text"]) == [1, 5, 11]
+    api.heard(api.id, 11)
+    assert marks_on_screen(api.restore(api.id)["text"]) == [1, 5, 11] and not api.transcript(api.id)["edited"]
+    assert api.text.read_text("utf-8") == before
+    with pytest.raises(ValueError):
+        api.heard(api.id, 6)
+
+
+def test_a_tick_makes_no_second_file_beside_one_she_changed(api):
+    api.text.write_text("متن خودم", "utf-8")
+    assert api.heard(api.id, 1)["other"] is None and list(api.text.parent.iterdir()) == [api.text]
+    assert api.edit(api.id, 1, "امروز فیزیک")["other"] == "a (2).txt"
+
+
+def test_a_tick_does_not_forget_that_the_file_is_behind(api, monkeypatch):
+    def locked(*_):
+        raise PermissionError
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", locked)
+        api.edit(api.id, 0, "سلام")
+        assert api.heard(api.id, 11)["text"]["behind"]
+    assert not api.heard(api.id, 5)["text"]["behind"] and api.text.read_text("utf-8").startswith("سلام\n")
 
 
 def test_typing_back_the_same_words_is_no_edit(api):

@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS results (
     words TEXT NOT NULL, marks TEXT NOT NULL, seams TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS edits (
     file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, breaks TEXT NOT NULL, texts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS heard (
+    file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, at REAL NOT NULL, PRIMARY KEY (file, at));
 CREATE TABLE IF NOT EXISTS exports (
     file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, kind TEXT NOT NULL,
     path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (file, kind));
@@ -246,15 +248,25 @@ class Store:
         row = self.db.execute("SELECT * FROM edits WHERE file=?", (id,)).fetchone()
         return (json.loads(row["breaks"]), {int(k): v for k, v in json.loads(row["texts"]).items()}) if row else None
 
-    def save_edits(self, id: int, breaks: list[int], texts: dict[int, str], marks: int) -> None:
+    def heard(self, id: int) -> frozenset[float]:
+        """The doubtful places she ticked, or said are only noise, by where they start."""
+        return frozenset(row["at"] for row in self.db.execute("SELECT at FROM heard WHERE file=?", (id,)).fetchall())
+
+    def save_edits(self, id: int, breaks: list[int], texts: dict[int, str], heard: frozenset[float], marks: int) -> None:
         with self.db.together():
+            before = self.edits(id)
             if texts:
                 self.db.execute("INSERT OR REPLACE INTO edits VALUES (?, ?, ?)",
                                 (id, json.dumps(breaks), json.dumps(texts, ensure_ascii=False)))
             else:
                 self.db.execute("DELETE FROM edits WHERE file=?", (id,))
+            self.db.execute("DELETE FROM heard WHERE file=?", (id,))
+            for at in heard:
+                self.db.execute("INSERT INTO heard VALUES (?, ?)", (id, at))
             # Until the text file has it too. A locked file or a crash must not leave an old text there unnoticed.
-            self.db.execute("UPDATE files SET marks=?, behind=1 WHERE id=?", (marks, id))
+            # A tick alone changes no text, so it never touches the file.
+            changed = texts != (before[1] if before else {})
+            self.db.execute("UPDATE files SET marks=?, behind=MAX(behind, ?) WHERE id=?", (marks, changed, id))
 
     def behind(self) -> list[int]:
         return [row["id"] for row in self.db.execute("SELECT id FROM files WHERE behind=1").fetchall()]

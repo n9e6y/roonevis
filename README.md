@@ -1,20 +1,30 @@
 # Roonevis (رونویس)
 
-A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the whole window is in Persian, and the only preparation is one download.
+A desktop app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It is made for people who don't want to deal with technology: the whole window is in Persian, and one setup file prepares everything.
 
 Recordings are transcribed on your own computer. You can also choose an online service, one run at a time.
 
-> **Early version (0.1).** The whole path works, from dropping in files to reading the text, and it is tested with synthetic recordings. It has not been measured on real classroom speech yet, and on Windows, its main target, only the automatic tests have run. There is no installer yet.
+> **Early version (0.1).** The whole path works, from dropping in files to reading the text, and it is tested with synthetic recordings. It has not been measured on real classroom speech yet, and on Windows, its main target, only automatic checks have run, on GitHub's computers.
 
 ## What it promises
 
 - **Nothing is left out silently.** Every second of a recording is heard. Passages that look doubtful are highlighted, and one click plays that moment.
-- **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک. You can correct a text yourself in the app, go back to the first version at any time, and save it as Word or PDF. A PDF needs Edge or Chrome on the computer.
+- **The words stay as they were transcribed.** No summarising, correcting or cleaning up. The only change is writing the Arabic letters ي and ك with their Persian codes, ی and ک. You can correct a text yourself, right where you read it, go back to the first version at any time, and save it as Word or PDF. A PDF needs Edge or Chrome on the computer.
 - **Your recordings are only read.** They are never changed, moved or deleted.
 - **Stopping is safe.** Work is saved every few seconds, so after a crash or a power cut it continues where it was.
 - **Private by default.** Recordings leave your computer only if you choose online.
 
-## Try it
+## Install it on Windows
+
+Download [Roonevis-Setup.exe](https://github.com/n9e6y/speech-to-text-fa-panel/releases/latest/download/Roonevis-Setup.exe), open it and press «نصب». It needs 64-bit Windows 10 or 11 and no administrator password.
+
+During setup it downloads the speech model (136 MB) [from its makers' page](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) and checks that it is the right one. After that, the app works without internet. If the download fails, you can finish the setup and get the model later, inside the app.
+
+The file has no paid certificate, so Windows may say "Windows protected your PC". If you got it from the link above, choose "More info" and "Run anyway".
+
+Uninstalling leaves your texts and recordings where they are.
+
+## Try it from the source
 
 You need [uv](https://docs.astral.sh/uv/). It installs everything into a `.venv` folder inside the project.
 
@@ -81,9 +91,10 @@ The tests need no model and no internet. They use recordings made of tones whose
 | `src/roonevis/engines/` | The local and online engines, and the pretend ones |
 | `src/roonevis/panel/` | The window: HTML, CSS and compiled scripts |
 | `ui/` | The window's TypeScript source. `npm install && npm run dev` there shows it in a browser with pretend data |
+| `installer/` | The Windows setup. GitHub builds it and tries it: `.github/workflows/installer.yml` |
 | `tests/` | The tests |
 | `bench/` | A simulation that tries to break the joining rule, and a window that shows several local models side by side (`uv run python bench/compare.py`) |
 
 ## Licence
 
-The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model by Reza2kn is Apache-2.0 and is downloaded separately, in the [converted form](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) by 1saeed.
+The setup is made with [Inno Setup](https://jrsoftware.org), with its Persian translation by Peyman Mohammadi (MIT). The code is under the MIT licence, see [LICENSE](LICENSE). The IBM Plex Sans Arabic and Vazirmatn fonts are included under the SIL Open Font License. The Shenava model by Reza2kn is Apache-2.0 and is downloaded separately, in the [converted form](https://huggingface.co/1saeed/sherpa-onnx-shenava-fa-115m-transducer-int8) by 1saeed.
