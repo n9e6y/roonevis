@@ -287,6 +287,7 @@ class Worker:
 
     def finish(self, file, engine: str, words, levels, duration, seams, damaged) -> None:
         id = file["id"]
+        self.store.save_shape(id, audio.shape(levels))  # before the text: from "done" on, nothing may fail any more
         marks = checks.all_marks(words, levels, duration, seams, damaged, self.tuning)
         folder = Path(self.store.get("text_folder") or system.texts_folder())
         file = self.store.file(id)

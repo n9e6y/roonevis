@@ -4,7 +4,7 @@
 // Moments that need more recordings than you have show the same ones again, with a number.
 
 declare function notice(text: string): void; // the panel's own, from app.ts
-interface Window { folder?: string; real?: { name: string; seconds: number; marks: number; words: [string, number, number, number | null][]; paragraphs: Transcript["paragraphs"] }[] }
+interface Window { folder?: string; real?: { name: string; seconds: number; marks: number; words: [string, number, number, number | null][]; paragraphs: Transcript["paragraphs"]; loud: number[] }[] }
 
 {
   const real = window.real ?? [];
@@ -34,7 +34,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     local: { ready: true, speed: 30, measuring: false, download: null, download_failed: false, model: "tinyasr", title: "TinyASR",
       models: [{ name: "tinyasr", title: "TinyASR", megabytes: 38, here: true }, { name: "shenava-transducer", title: "Shenava", megabytes: 136, here: false }] },
     online: { ready: true, service: "elevenlabs", speed: 40, price: 0.2, spent: 1.35 },
-    place: "local",
+    place: "local", follow: localStorage.getItem("follow") !== "no",
     folder: window.folder ?? "C:\\Users\\Saa\\Documents\\roonevis", home: "C:\\Users\\Saa\\AppData\\Local\\Roonevis",
     author: "n9e6y", newest: true, update: null,
   });
@@ -125,7 +125,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
   const textOf = (list: Paragraphs) => list.map((p) => p.runs.map((r) => r.text).join(" ").split(/ +/).filter(Boolean).join(" ")).join("\n");
   function transcript(id: number): Transcript {
     const text = original(id), mine = edits.get(id), done = settled.get(id);
-    const settle = (runs: Run[]) => runs.flatMap((r): Run[] => (r.at === null || !done?.has(r.at) ? [r] : r.text ? [{ text: r.text, at: null, reason: null }] : []));
+    const settle = (runs: Run[]) => runs.flatMap((r): Run[] => (r.at === null || !done?.has(r.at) ? [r] : r.text ? [{ ...r, at: null, reason: null }] : []));
     const paragraphs = text.paragraphs.flatMap((p) => mine?.get(p.of!) ?? [p]).map((p) => ({ ...p, runs: settle(p.runs) }));
     now.files.find((f) => f.id === id)!.marks = paragraphs.flatMap((p) => p.runs).filter((r) => r.at !== null).length;
     return { ...text, edited: !!mine?.size || !!done?.size, paragraphs, place: placeOf(id), others: texts.get(id) ?? [] };
@@ -137,8 +137,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     seen.set(key(textOf(before)), before); // so that taking a step back brings its doubtful places back too
     const known = lines.join("\n") === textOf(first) ? first : seen.get(key(lines.join("\n")));
     if (known) { known === first ? mine.delete(of) : mine.set(of, known); return; }
-    if (lines.length > 1 || before.length > 1) { mine.set(of, lines.map((t) => ({ ...first[0], runs: t ? [{ text: t, at: null, reason: null }] : [] }))); return; }
-    const words = lines[0].split(" ").filter(Boolean), old = before[0].runs.flatMap((r): Run[] => (r.text ? r.text.split(" ").map((t) => ({ ...r, text: t })) : [r]));
+    if (lines.length > 1 || before.length > 1) { mine.set(of, lines.map((t) => ({ ...first[0], runs: t ? [{ text: t, at: null, reason: null, times: t.split(" ").map(() => first[0].start) }] : [] }))); return; }
+    const words = lines[0].split(" ").filter(Boolean), old = before[0].runs.flatMap((r): Run[] => (r.text ? r.text.split(" ").map((t, i) => ({ ...r, text: t, times: [r.times[i]] })) : [r]));
     const said = old.filter((r) => r.text).length;
     let same = 0, end = 0;
     while (same < Math.min(said, words.length) && old.filter((r) => r.text)[same].text === words[same]) same++;
@@ -146,24 +146,25 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
     let n = 0;
     const head: Run[] = [], tail: Run[] = [];
     for (const r of old) { if (r.text) n++; if (n <= same) head.push(r); else if (n > said - end) tail.push(r); }
-    const runs: Run[] = [];
-    for (const r of [...head, ...words.slice(same, words.length - end).map((t): Run => ({ text: t, at: null, reason: null })), ...tail]) {
+    const runs: Run[] = [], near = head.findLast((r) => r.text)?.times[0] ?? before[0].start;
+    for (const r of [...head, ...words.slice(same, words.length - end).map((t): Run => ({ text: t, at: null, reason: null, times: [near] })), ...tail]) {
       const last = runs.at(-1);
-      if (last && last.at === r.at && last.text && r.text) last.text += ` ${r.text}`; else runs.push({ ...r });
+      if (last && last.at === r.at && last.text && r.text) { last.text += ` ${r.text}`; last.times.push(...r.times); } else runs.push({ ...r, times: [...r.times] });
     }
     mine.set(of, [{ ...before[0], runs }]);
   }
   function original(id: number): Transcript {
     const file = now.files.find((f) => f.id === id)!;
-    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true, place: "local", others: [] };
+    if (real.length) return { id, name: file.name, seconds: file.seconds, paragraphs: sampleOf(file).paragraphs.map((p, of) => ({ ...p, of })), edited: false, behind: false, sound: `/sound/${(id - 1) % real.length}`, text_exists: true, loud: sampleOf(file).loud, place: "local", others: [] };
     const reasons: Reason[] = ["unsure", "unwritten", "seam", "repeat", "unsure"];
     const paragraphs = Array.from({ length: 17 }, (_, p) => {
       const start = (p * file.seconds) / 17, words = Array.from({ length: 58 }, (_, i) => SAID[(p * 9 + i) % SAID.length]);
       const reason = reasons[p % 5], cut = 12 + ((p * 7) % 30), at = start + cut * 0.45;
       const doubtful = reason === "unwritten" ? "" : words.splice(cut, reason === "seam" ? 3 : 1).join(" ");
-      return { of: p, start, runs: [{ text: words.slice(0, cut).join(" "), at: null, reason: null }, { text: doubtful, at, reason }, { text: words.slice(cut).join(" "), at: null, reason: null }] };
+      const times = (from: number, text: string) => (text ? text.split(" ").map((_, i) => from + i * 0.45) : []), left = words.slice(0, cut).join(" "), right = words.slice(cut).join(" ");
+      return { of: p, start, runs: [{ text: left, at: null, reason: null, times: times(start, left) }, { text: doubtful, at, reason, times: times(at, doubtful) }, { text: right, at: null, reason: null, times: times(start + (cut + 3) * 0.45, right) }] };
     });
-    return { id, name: file.name, seconds: file.seconds, paragraphs, edited: false, behind: false, sound: silence(file.seconds), text_exists: true, place: "local", others: [] };
+    return { id, name: file.name, seconds: file.seconds, paragraphs, edited: false, behind: false, sound: silence(file.seconds), text_exists: true, loud: null, place: "local", others: [] };
   }
 
   const begin = (engine: Engine) => {
@@ -204,6 +205,8 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       return { name };
     },
     playable: async () => null,
+    loudness: async (id) => Array.from({ length: 48 }, (_, i) => // invented, like the lesson
+      Math.sin(i / 3 + id) + Math.sin(i / 7 + id * 2) < -0.9 ? 0.04 : 0.45 + 0.55 * Math.abs(Math.sin(i * 12.9 + id * 78.2))),
     open_text: async () => { onlyHere("no file was opened"); return true; },
     show_text: async () => { onlyHere("no folder was opened"); return true; },
     open_folder: async () => { onlyHere("no folder was opened"); return true; },
@@ -219,6 +222,7 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       return true;
     },
     set_place: async (place) => { now.place = place; },
+    set_follow: async (on) => { now.follow = on; localStorage.setItem("follow", on ? "yes" : "no"); },
     credit: async () => { await new Promise((r) => setTimeout(r, 300)); return now.online.service === "openrouter" ? { left: 4.15, used: 0.85, problem: null } : { left: null, used: null, problem: "not_told" }; },
     write_again: async (id, engine) => { Object.assign(now.files.find((f) => f.id === id)!, { state: "waiting", engine, progress: 0, again: true }); now.running = true; return true; },
     switch_text: async (id, place) => { swap(id, place); return { text: transcript(id), other: null }; },

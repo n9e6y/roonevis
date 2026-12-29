@@ -33,20 +33,23 @@ LOOK_AGAIN, LOOK_AGAIN_OFFLINE = 24 * 3600, 10 * 60  # seconds
 
 
 def pick_out(words: list[Word], marks: list[Mark]) -> list[dict]:
-    """Split a paragraph into plain stretches and marked ones, in order."""
+    """Split a paragraph into plain stretches and marked ones, in order. `times`: when each word of a stretch is said."""
     runs: list[dict] = []
     left = list(marks)
     for word in words:
         while left and left[0].end <= word.start:
             mark = left.pop(0)
             if not (runs and runs[-1].get("at") == mark.start):
-                runs.append({"text": "", "at": mark.start, "reason": mark.reason})  # nothing written here
+                runs.append({"text": "", "at": mark.start, "reason": mark.reason, "times": []})  # nothing written here
         inside = left[0] if left and left[0].start < word.end and word.start < left[0].end else None
         at = inside.start if inside else None
+        said = len(word.text.split())
+        times = [round(word.start + i * (word.end - word.start) / said, 2) for i in range(said)]
         if runs and runs[-1].get("at") == at and runs[-1]["text"]:
             runs[-1]["text"] += " " + word.text
+            runs[-1]["times"] += times
         else:
-            runs.append({"text": word.text, "at": at, "reason": inside.reason if inside else None})
+            runs.append({"text": word.text, "at": at, "reason": inside.reason if inside else None, "times": times})
     return runs
 
 
@@ -62,6 +65,7 @@ class Api:
         self._window = None  # set by the app
         self._use_model()
         self._writing = threading.RLock()  # one change to her files at a time: every click has its own thread
+        self._drawing = threading.Lock()  # one recording at a time is measured for its drawing
         self._typing = False
         self._follow()
         self._download: float | None = None
@@ -107,7 +111,7 @@ class Api:
                                  for name in models.offered()]},
             "online": {"ready": self._demo or bool(self._whose_key()), "service": self._whose_key() or "elevenlabs", "speed": store.get("online_speed", ONLINE_SPEED),
                        "price": 0.20, "spent": store.spent()},
-            "place": store.get("place", "local"),
+            "place": store.get("place", "local"), "follow": store.get("follow", True),
             "folder": str(self._text_folder()), "home": str(self._folder),
             "author": AUTHOR, "newest": self._newest, "update": self._update and {
                 "version": self._update.version, "megabytes": round(self._update.setup.size / 1e6), "part": self._arriving,
@@ -268,16 +272,16 @@ class Api:
             runs = pick_out(part, mine)
             there = {r["at"] for r in runs}
             tail = [m for m in mine if m.start not in there]  # after the last word, or inside a bigger place
-            runs += [{"text": "", "at": m.start, "reason": m.reason} for m in tail]
+            runs += [{"text": "", "at": m.start, "reason": m.reason, "times": []} for m in tail]
             shown.append({"of": of, "start": start, "runs": runs})
         if not parts:
-            shown = [{"of": None, "start": m.start, "runs": [{"text": "", "at": m.start, "reason": m.reason}]} for m in marks]
+            shown = [{"of": None, "start": m.start, "runs": [{"text": "", "at": m.start, "reason": m.reason, "times": []}]} for m in marks]
         file = self._store.file(id)
         source = Path(file["path"])
         return {"id": id, "name": file["name"], "seconds": file["duration"], "paragraphs": shown,
                 "sound": source.as_uri() if source.exists() else None, "edited": bool(texts or self._store.heard(id)),
                 "behind": bool(file["behind"]),
-                "text_exists": Path(file["text_path"]).exists(),
+                "text_exists": Path(file["text_path"]).exists(), "loud": self._store.shape(id),
                 "place": self._store.place(id), "others": self._store.others(id)}
 
     def _late(self, id: int, place: str | None) -> bool:
@@ -380,6 +384,19 @@ class Api:
                 return None
         return copy.as_uri()
 
+    def loudness(self, id: int) -> list[float] | None:
+        """How loud each part is, for a text from before the worker kept that. Takes seconds, once. None: can't be read."""
+        with self._drawing:
+            loud = self._store.shape(id)
+            if loud is None:
+                try:
+                    loud = audio.shape(audio.loudness_of(Path(self._store.file(id)["path"])))
+                except (AudioError, OSError) as error:
+                    log.warning("recording %d: no drawing: %s", id, type(error).__name__)
+                    return None
+                self._store.save_shape(id, loud)
+            return loud
+
     def open_text(self, id: int) -> bool:
         return self._with_text(id, system.open_file)
 
@@ -460,6 +477,10 @@ class Api:
         if place not in ("local", "online"):
             raise ValueError(place)
         self._store.set("place", place)
+
+    def set_follow(self, on: bool) -> None:
+        """Whether the text goes along with the sound while she listens."""
+        self._store.set("follow", bool(on))
 
     def credit(self) -> dict:
         """What is left on the key, asked now. Only the key is sent."""

@@ -35,6 +35,7 @@ interface PanelState {
   local: { ready: boolean; speed: number | null; measuring: boolean; download: number | null; download_failed: boolean; model: string; title: string; models: { name: string; title: string; megabytes: number; here: boolean }[] };
   online: { ready: boolean; service: Service; speed: number; price: number; spent: number };
   place: Engine; // selected first when there is something to write
+  follow: boolean; // while she listens, the text shows the word that is said
   folder: string;
   home: string;
   author: string;
@@ -42,7 +43,7 @@ interface PanelState {
   update: { version: string; megabytes: number; part: number | null; failed: boolean; here: boolean; installs: boolean } | null;
 }
 
-interface Run { text: string; at: number | null; reason: Reason | null }
+interface Run { text: string; at: number | null; reason: Reason | null; times: number[] } // `times`: when each word is said
 interface Transcript {
   id: number;
   name: string;
@@ -52,6 +53,7 @@ interface Transcript {
   behind: boolean; // her changes are saved, but the text file could not be written
   sound: string | null;
   text_exists: boolean;
+  loud: number[] | null; // how loud each part is, 0 to 1. Null for a text from before 0.6: ask with `loudness`.
   place: Engine; // where this text was written
   others: Engine[]; // where another text of this recording was written
 }
@@ -82,12 +84,14 @@ interface PanelApi {
   restore(id: number, place: Engine): Promise<Kept | null>;
   export(id: number, kind: FileKind): Promise<Exported>;
   playable(id: number): Promise<string | null>;
+  loudness(id: number): Promise<number[] | null>; // measured now, once
   open_text(id: number): Promise<boolean>;
   show_text(id: number): Promise<boolean>;
   open_folder(): Promise<boolean>;
   choose_folder(): Promise<boolean>;
   choose_model(name: string): Promise<boolean>;
   set_place(place: Engine): Promise<void>;
+  set_follow(on: boolean): Promise<void>;
   credit(): Promise<Credit>;
   save_key(key: string): Promise<boolean>;
   forget_key(): Promise<void>;

@@ -34,8 +34,9 @@ def main() -> None:
                 print(f"{file['name']}: {file['state']} {file['error'] or ''} {store.get('hold') or ''}")
                 continue
             words, marks = store.result(file["id"])
+            text = api.transcript(file["id"])
             sample.append({"path": file["path"], "name": file["name"], "seconds": file["duration"], "marks": len(marks),
-                           "words": to_rows(words), "paragraphs": api.transcript(file["id"])["paragraphs"]})
+                           "words": to_rows(words), "paragraphs": text["paragraphs"], "loud": text["loud"]})
             print(f"{file['name']}: {len(words)} words, {len(marks)} marks")
         store.close()
     if sample:

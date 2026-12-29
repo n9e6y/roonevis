@@ -1,4 +1,4 @@
-<img src="src/roonevis/panel/web/logo.svg" width="72" alt="">
+![رونویس](.github/pictures/social.png)
 
 # Roonevis (رونویس)
 
@@ -12,11 +12,11 @@ Roonevis is a free Windows app that turns long Persian recordings, such as class
 
 1. **Add recordings.** Drop files or whole folders on the window: phone recordings, MP3, M4A, WAV, video and more.
 2. **Choose where they are written.** On this computer for free, or with an online service. You see an estimate of the time and the price first.
-3. **Read and correct.** Places the app was not sure about are blue. A click plays that moment, and you can correct the text right there.
+3. **Read and correct.** Places the app was not sure about are blue. A click plays that moment, and you can correct the text right there. While you listen, the text follows the sound. You can skip 15 seconds or play at double speed, and the drawing beside the text shows where the recording is loud or silent.
 
 Each recording becomes a `.txt` file in `Documents\roonevis`, or in a folder you choose. You can also save it as Word or PDF. A PDF needs Edge or Chrome.
 
-![A text with doubtful places marked in blue, next to the sound](.github/pictures/read.png)
+![A text with doubtful places marked in blue, and the word being spoken, next to the sound](.github/pictures/read.png)
 
 ## What it promises
 

@@ -15,6 +15,7 @@ import numpy as np
 
 RATE = 16_000
 FRAME = 0.02  # seconds per loudness value
+POINTS = 48  # along the drawing beside a text. With more, the lines turn into spikes
 
 
 class AudioError(Exception):
@@ -143,16 +144,57 @@ def read(pcm: Path, start: float, end: float) -> np.ndarray:
     return raw.astype(np.float32) / 32768
 
 
+STEP = round(RATE * FRAME)
+MINUTE = STEP * 3000
+
+
+def _decibels(samples: np.ndarray) -> np.ndarray:
+    block = samples.astype(np.float32) / 32768
+    padded = np.pad(block, (0, -len(block) % STEP)).reshape(-1, STEP)
+    return 10 * np.log10(np.mean(padded**2, axis=1) + 1e-10)
+
+
 def loudness(pcm: Path) -> np.ndarray:
     """Loudness in decibels for each 20 ms, read a minute at a time."""
-    step = round(RATE * FRAME)
     data = np.memmap(pcm, dtype="<i2", mode="r")
-    result = []
-    for at in range(0, len(data), step * 3000):
-        block = data[at : at + step * 3000].astype(np.float32) / 32768
-        padded = np.pad(block, (0, -len(block) % step)).reshape(-1, step)
-        result.append(10 * np.log10(np.mean(padded**2, axis=1) + 1e-10))
+    return np.concatenate([_decibels(data[at : at + MINUTE]) for at in range(0, len(data), MINUTE)])
+
+
+def loudness_of(path: Path) -> np.ndarray:
+    """The same, straight from a recording that is not decoded any more. Only a minute of it is in memory."""
+    result, waiting, size = [], [], 0
+    try:
+        with _open(path) as container:
+            for block in _samples(container, []):
+                waiting.append(block)
+                size += len(block)
+                if size >= MINUTE:
+                    joined = np.concatenate(waiting)
+                    whole = size - size % STEP
+                    result.append(_decibels(joined[:whole]))
+                    waiting, size = [joined[whole:]], size - whole
+    except av.FFmpegError as error:
+        raise AudioError("broken") from error
+    if size:
+        result.append(_decibels(np.concatenate(waiting)))
+    if not result:
+        raise AudioError("no_sound")
     return np.concatenate(result)
+
+
+def shape(levels: np.ndarray) -> list[float]:
+    """How loud each part of the recording is, from 0 to 1, for the drawing beside its text. Decides nothing else.
+
+    Against the loud parts of the same recording, so a quiet one has a shape too, and one bang doesn't flatten the rest.
+    The power below 1 keeps a far voice visible beside a near one.
+    """
+    if not len(levels):
+        return [0.0] * POINTS
+    total = np.concatenate([[0.0], np.cumsum(10.0 ** (levels.astype(np.float64) / 10))])
+    edges = np.linspace(0, len(levels), POINTS + 1)
+    loud = np.sqrt(np.maximum(0, np.diff(np.interp(edges, np.arange(len(total)), total))) / (len(levels) / POINTS))
+    full = max(float(np.percentile(loud, 95)), 0.003)  # nearly silence stays thin
+    return [round(float(v), 3) for v in np.minimum(1, loud / full) ** 0.75]
 
 
 def shrink(path: Path, target: Path, stop: Callable[[], bool] = lambda: False, kbps: int = 48) -> None:

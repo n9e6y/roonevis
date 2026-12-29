@@ -1,4 +1,5 @@
 // The drawings: sound is waves, text is rows of words. They show what is going on, not the real loudness.
+// Only the ribbon beside a text has the real one.
 // Drawn from right to left for Persian. CSS mirrors them for English (.flow).
 // Everything is worked out from the recording's number, so a drawing never changes by itself, and is kept once made.
 
@@ -113,11 +114,15 @@ function story(): SVGSVGElement {
   return drawing("0 0 1366 420", [["wave", sound], ["word thick", words]], "story");
 }
 
-// The whole recording from top to bottom, beside its text.
-const ribbon = (seed: number) => keep(`ribbon${seed}`, () => upTo(34).map((j) => curve(upTo(91).map((k): Point => {
-  const o = spread(j, 34), v = k / 90, loud = (0.1 + 0.9 * Math.pow(noise(seed + 8, v * 24), 1.5)) * Math.min(1, v * 22 + 0.04, (1 - v) * 22 + 0.04);
-  return [196 + Math.sin(v * 9) * 16 + o * 118 * loud + Math.sin(v * 40 + o * 2) * 5 * loud, v * 1000];
-}))).join(""));
+// The whole recording from top to bottom, beside its text: wide where it is loud. A thin bundle until we know.
+function ribbon(loud: number[] | null): string {
+  const parts = loud?.length ? loud : [0, 0];
+  const points = [[0, 0.03], ...parts.map((l, k) => [(k + 0.5) / parts.length, 0.1 + 0.9 * l]), [1, 0.03]]; // where, and how wide
+  return upTo(34).map((j) => curve(points.map(([v, wide]): Point => {
+    const o = spread(j, 34);
+    return [196 + Math.sin(v * 9) * 16 + o * 118 * wide + Math.sin(v * 40 + o * 2) * 5 * wide, v * 1000];
+  }))).join("");
+}
 
 // Line styles are in app.css: wave, wait, word, doubt, broken.
 const drawing = (viewBox: string, paths: [string, string][], kind = "") =>

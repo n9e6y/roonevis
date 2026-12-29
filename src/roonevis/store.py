@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS heard (
 CREATE TABLE IF NOT EXISTS exports (
     file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, kind TEXT NOT NULL,
     path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (file, kind));
+CREATE TABLE IF NOT EXISTS shapes (
+    file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, loud TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY, file INTEGER, name TEXT NOT NULL, service TEXT NOT NULL, dollars REAL NOT NULL,
     state TEXT NOT NULL, month TEXT NOT NULL, reply TEXT, start REAL, end REAL, sound_from REAL);
@@ -296,6 +298,14 @@ class Store:
         if not row:
             return None
         return from_rows(json.loads(row["words"])), [Mark(*m) for m in json.loads(row["marks"])]
+
+    def shape(self, id: int) -> list[float] | None:
+        """How loud each part is, for the drawing. None for a recording finished before we kept this."""
+        row = self.db.execute("SELECT loud FROM shapes WHERE file=?", (id,)).fetchone()
+        return json.loads(row["loud"]) if row else None
+
+    def save_shape(self, id: int, loud: list[float]) -> None:
+        self.db.execute("INSERT OR REPLACE INTO shapes (file, loud) VALUES (?, ?)", (id, json.dumps(loud)))
 
     # Two texts of one recording: from this computer and from online. The one she uses is in `results`, `edits` and `heard`.
 

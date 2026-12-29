@@ -1,12 +1,13 @@
 "use strict";
 // The guide: one subject at a time, in short sentences. Every claim here must be true of the code.
-const TOPICS = ["steps", "where", "during", "doubts", "correct", "files", "trouble"];
+const TOPICS = ["steps", "where", "during", "listen", "doubts", "correct", "files", "trouble"];
 let topic = "steps";
-// Measured on this laptop, or the last answer from the service. Not known yet is also an answer.
-const forAnHour = (engine) => { const speed = state?.[engine].speed; return speed ? upper(about(3600 / speed)) : say().noTimeYet; };
+// The last answer from the service. Not known yet is also an answer. For this computer the guide only says that it depends:
+// the settings show what was measured.
+const onlineHour = () => { const speed = state?.online.speed; return speed ? upper(about(3600 / speed)) : say().noTimeYet; };
 const hourPrice = () => dollars(state?.online.price ?? 0.2);
 const guideFa = () => ({
-    names: { steps: "سه قدم", files: "متن‌ها کجا هستند", where: "کامپیوتر یا آنلاین", during: "وقتی می‌نویسد", doubts: "جاهای نامطمئن", correct: "درست کردن متن", trouble: "اگر مشکلی پیش آمد" },
+    names: { steps: "سه قدم", files: "متن‌ها کجا هستند", where: "کامپیوتر یا آنلاین", during: "وقتی می‌نویسد", listen: "گوش دادن", doubts: "جاهای نامطمئن", correct: "درست کردن متن", trouble: "اگر مشکلی پیش آمد" },
     count: (n) => `موضوع ${whole(n)} از ${whole(TOPICS.length)}`, next: (name) => `بعدی: ${name}`, back: "برگشت به فایل‌ها",
     steps: [
         ["۱. فایل‌ها را بیندازید", "فایل‌های صوتی کلاس را به داخل پنجره بکشید."],
@@ -24,7 +25,7 @@ const guideFa = () => ({
         ["صدا", "همین‌جا می‌ماند", `${state.online.service === "openrouter" ? "از راه OpenRouter " : ""}به ElevenLabs فرستاده می‌شود`],
         ["هزینه", "رایگان", `هر ساعت ${hourPrice()}`],
         ["اینترنت", "لازم نیست", "لازم است"],
-        ["زمان هر ساعت صدا", forAnHour("local"), forAnHour("online")],
+        ["زمان هر ساعت صدا", "بستگی به کامپیوتر شما دارد", onlineHour()],
     ],
     during: [
         ["بستن برنامه", "دوباره بازش کنید و «ادامه» را بزنید تا از همان‌جا ادامه دهد."],
@@ -33,11 +34,18 @@ const guideFa = () => ({
         ["مکث", "هر وقت خواستید «ادامه» را بزنید."],
         ["افزودن فایل", "فایل‌های تازه به آخر فهرست می‌روند."],
     ],
+    listen: [
+        [null, "زمان کنار متن", "صدا از همان‌جا پخش می‌شود."],
+        [null, "شکل صدا", "به همان‌جای صدا می‌روید. جاهای پهن بلندترند و جاهای باریک آرام یا ساکت."],
+        [BACK, whole(SKIP), `${whole(SKIP)} ثانیه به عقب برمی‌گردد. دکمهٔ کنارش ${whole(SKIP)} ثانیه جلو می‌رود.`],
+        [null, `${whole(2)}×`, `صدا دو برابر تند پخش می‌شود. \u2066${whole(1)}×\u2069 آن را به سرعت عادی برمی‌گرداند.`],
+    ],
     doubts: [
         ["رنگ آبی روی متن", "برنامه اینجا مطمئن نبوده، یا صدایی بوده که نوشته نشده است."],
         ["رویش کلیک کنید", "صدا از ۲ ثانیه قبل از همان‌جا پخش می‌شود و زیرش می‌پرسد با آن چه کنید."],
         ["یادتان باشد", "اشتباه ممکن است جاهای دیگر هم باشد، نه فقط اینجا."],
     ],
+    follows: "هنگام پخش، کلمه‌ای که گفته می‌شود در متن رنگی می‌شود و متن همراه صدا جلو می‌رود. در تنظیمات می‌توانید خاموشش کنید.",
     saves: "ذخیره کردن لازم نیست. هر تغییر خودش در برنامه و در فایل متنی ذخیره می‌شود.",
     click: "روی این کلیک کنید", does: "این می‌شود",
     correct: [
@@ -58,7 +66,7 @@ const guideFa = () => ({
     ],
 });
 const guideEn = () => ({
-    names: { steps: "Three steps", files: "Where your texts are", where: "Computer or online", during: "While it writes", doubts: "Doubtful places", correct: "Correcting the text", trouble: "If something goes wrong" },
+    names: { steps: "Three steps", files: "Where your texts are", where: "Computer or online", during: "While it writes", listen: "Listening", doubts: "Doubtful places", correct: "Correcting the text", trouble: "If something goes wrong" },
     count: (n) => `Topic ${whole(n)} of ${whole(TOPICS.length)}`, next: (name) => `Next: ${name}`, back: "Back to recordings",
     steps: [
         ["1. Drop the files", "Drag your class recordings into the window."],
@@ -76,7 +84,7 @@ const guideEn = () => ({
         ["Sound", "Stays here", `Is sent to ElevenLabs${state.online.service === "openrouter" ? " through OpenRouter" : ""}`],
         ["Cost", "Free", `${upper(hourPrice())} for each hour`],
         ["Internet", "Not needed", "Needed"],
-        ["Time for one hour", forAnHour("local"), forAnHour("online")],
+        ["Time for one hour", "Depends on your computer", onlineHour()],
     ],
     during: [
         ["Closing the app", "Open it again and press “Continue”. It goes on from the same place."],
@@ -85,11 +93,18 @@ const guideEn = () => ({
         ["Pausing", "Press “Continue” whenever you like."],
         ["Adding recordings", "New ones go to the end of the list."],
     ],
+    listen: [
+        [null, "A time beside the text", "The sound plays from there."],
+        [null, "The shape of the sound", "Takes you to that place. Wide parts are louder, narrow parts are quiet or silent."],
+        [BACK, whole(SKIP), `Goes ${whole(SKIP)} seconds back. The button beside it goes ${whole(SKIP)} seconds forward.`],
+        [null, `${whole(2)}×`, `Plays twice as fast. ${whole(1)}× brings back the normal speed.`],
+    ],
     doubts: [
         ["Blue on the text", "The app was not sure here, or there was sound that it did not write."],
         ["Click on it", "The sound plays from 2 seconds before that place. Under it you choose what to do with it."],
         ["Remember", "Mistakes can be in other places too, not only here."],
     ],
+    follows: "While it plays, the word being said is marked in the text, and the page moves along. You can turn this off in the settings.",
     saves: "There is nothing to save. Every change is kept in the app and in the text file by itself.",
     click: "Click on this", does: "What happens",
     correct: [
@@ -135,6 +150,7 @@ function guideBody(g) {
         case "during": return [
             scene([["wave", waves(6, 500, 440, 34, 0, 0.44) + waves(8, 500, 440, 34, 0.56, 1)], ["broken", "M550 500H450"]]), facts(g.during)
         ];
+        case "listen": return [two(g.click, g.does, g.listen.map(([sign, what, does]) => [[sign && icon(sign, 19), el("bdi", { dir: what.includes("×") ? "ltr" : undefined }, what)], does])), el("p", { class: "soft" }, g.follows)];
         case "doubts": {
             const doubt = (text) => el("span", { class: "doubt" }, text, "\u2060", doubtSign());
             return [el("div", { class: "sample", lang: "fa", dir: "rtl" }, el("p", {}, "فرض کنید از خونه تا مدرسه ", doubt("ده کیلومتره"), " و شما بیست دقیقه‌ای می‌رسید."), el("p", {}, doubt("[اینجا صدایی هست که نوشته نشده]"))), facts(g.doubts)];

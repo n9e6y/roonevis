@@ -231,6 +231,8 @@ const fa = {
   stopPlaying: "مکث",
   playFrom: (time: string) => `پخش از ${time}`,
   position: "جای پخش",
+  skip: (by: number) => `${whole(Math.abs(by))} ثانیه ${by < 0 ? "عقب" : "جلو"}`,
+  playSpeed: (times: number) => (times === 1 ? "سرعت عادی" : `سرعت ${whole(times)} برابر`),
   nextDoubt: "جای نامطمئن بعدی",
   clickToHear: "برای شنیدن کلیک کنید",
   preparingSound: "در حال آماده کردن صدا…",
@@ -269,6 +271,7 @@ const fa = {
   // Settings
   folderTitle: "پوشهٔ متن‌ها",
   change: "عوض کردن",
+  follow: "متن همراه صدا جلو برود",
   folderClosed: "در آن پوشه نمی‌شود چیزی ذخیره کرد. پوشهٔ دیگری انتخاب کنید.",
   speed: "نوشتن روی همین کامپیوتر",
   recommended: "پیشنهادی",
@@ -481,6 +484,8 @@ const en: typeof fa = {
   stopPlaying: "Pause",
   playFrom: (time) => `Play from ${time}`,
   position: "Position",
+  skip: (by) => `${whole(Math.abs(by))} seconds ${by < 0 ? "back" : "forward"}`,
+  playSpeed: (times) => (times === 1 ? "Normal speed" : `${whole(times)} times as fast`),
   nextDoubt: "Next doubtful place",
   clickToHear: "click to listen",
   preparingSound: "Preparing the sound…",
@@ -517,6 +522,7 @@ const en: typeof fa = {
 
   folderTitle: "Folder for your texts",
   change: "Change",
+  follow: "Text follows the sound",
   folderClosed: "Nothing can be saved in that folder. Please choose another one.",
   speed: "Writing on this computer",
   recommended: "Recommended",

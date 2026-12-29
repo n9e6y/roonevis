@@ -340,6 +340,9 @@ function listScreen(): Child[] {
 const sound = $<HTMLAudioElement>("sound");
 let wanted: number | undefined; // where she asked to listen, also before the sound is ready
 let triedCopy = false;
+const SKIP = 15; // seconds
+const SPEEDS = [1, 2];
+let followTimer: number | undefined;
 
 async function read(id: number): Promise<void> {
   await saveEdits();
@@ -372,6 +375,11 @@ function playFrom(seconds: number): void {
   wanted = Math.max(0, seconds);
   sound.currentTime = wanted;
   sound.play().catch(() => {});
+}
+
+// Stays for the next recording too: a new sound starts with the default speed.
+function setSpeed(times: number): void {
+  sound.defaultPlaybackRate = sound.playbackRate = times;
 }
 
 // Correcting. What she types is saved after a short pause, paragraph by paragraph, and once more when she leaves.
@@ -506,11 +514,11 @@ document.addEventListener("keydown", (e) => { // by the key's place, because a P
 });
 
 // Leaving a field saves it and draws it again. Not between pressing and letting go of the mouse: the click would be lost.
-let pressed = false, whenLetGo: (() => void) | null = null;
+let pressed = false, inText = false, whenLetGo: (() => void) | null = null;
 const calmly = (work: () => void) => { if (pressed) whenLetGo = work; else work(); };
-document.addEventListener("pointerdown", () => { pressed = true; }, true);
+document.addEventListener("pointerdown", (e) => { pressed = true; inText = !!(e.target as Element).closest?.(".page"); }, true);
 for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => setTimeout(() => {
-  pressed = false;
+  pressed = inText = false;
   const work = whenLetGo;
   whenLetGo = null;
   work?.();
@@ -538,7 +546,8 @@ function blocksOf(text: Transcript): Block[] {
 }
 
 interface Doubt { node?: HTMLElement; tick: HTMLElement; at: number; reach: () => void; offer?: () => void }
-interface Group { of: number | null; box: HTMLElement; drawn: string; doubts: Doubt[] } // one paragraph of the engine, also when she split it
+interface Said { at: number; words?: Text; from: number; to: number } // a word, when it is said and where it stands. Without `words` it can't be shown now.
+interface Group { of: number | null; box: HTMLElement; drawn: string; doubts: Doubt[]; said: Said[] } // one paragraph of the engine, also when she split it
 
 function readScreen(): Child[] {
   const w = say(), text = reading!, editing = text.editing;
@@ -586,7 +595,7 @@ function readScreen(): Child[] {
   let offerLater = false;
   const offsets = new WeakMap<Node, number>(); // where plain words are in their paragraph
   const tools = el("div", { class: "tools", role: "toolbar", hidden: true });
-  const groups: Group[] = editing ? [] : [...new Set(text.paragraphs.map((p) => p.of))].map((of) => ({ of, box: el("div", { class: "group" }), drawn: "", doubts: [] }));
+  const groups: Group[] = editing ? [] : [...new Set(text.paragraphs.map((p) => p.of))].map((of) => ({ of, box: el("div", { class: "group" }), drawn: "", doubts: [], said: [] }));
 
   // What she typed there and Python doesn't have yet. Until then the paragraph on screen is older than her text.
   const notKept = (g: Group): string | undefined => { const t = g.of === null ? undefined : typedIn(text, g.of); return t && !t.kept ? t.text : undefined; };
@@ -614,10 +623,40 @@ function readScreen(): Child[] {
     for (const d of doubts) d.tick.remove();
     doubts = groups.flatMap((g) => g.doubts);
     track.append(...doubts.map((d) => d.tick));
+    spoken = groups.flatMap((g) => g.said).sort((a, b) => a.at - b.at);
+    follow();
     text.spot = doubts.findLastIndex((d) => d.at <= reached);
     const again = doubts.find((d) => d.at === chosen);
     for (const n of [again?.node, again?.tick]) n?.classList.add("now");
   }
+
+  // While she listens: the word that is said, and the page goes along with it. The browser colours it over the text, so the
+  // text itself stays as it is. Never away from what she is doing: not while she types, decides or presses the mouse there, and not after she
+  // scrolled somewhere else herself, until that word is on the screen again or she chooses another place to listen.
+  let spoken: Said[] = [], along = true, scrolled = -Infinity, wentTo = -1;
+  function follow(): void {
+    clearTimeout(followTimer);
+    if (!("highlights" in CSS)) return; // an old browser part: everything else works
+    CSS.highlights.delete("spoken");
+    if (!state!.follow || !page.isConnected || !spoken.length) return;
+    const now = sound.currentTime, next = spoken.findIndex((s) => s.at > now), word = spoken[(next < 0 ? spoken.length : next) - 1];
+    if (!sound.paused) followTimer = window.setTimeout(follow, next < 0 ? 500 : Math.max(30, Math.min(500, ((spoken[next].at - now) / sound.playbackRate) * 1000)));
+    if (!word?.words?.isConnected || (!now && sound.paused)) return;
+    const range = document.createRange();
+    range.setStart(word.words, word.from);
+    range.setEnd(word.words, word.to);
+    CSS.highlights.set("spoken", new Highlight(range));
+    if (performance.now() - scrolled < 700) return;
+    const line = range.getBoundingClientRect(), frame = page.getBoundingClientRect();
+    if (line.top >= frame.top && line.bottom <= frame.bottom - 30) along = true;
+    else if (along && !typingIn && !inText && (tools.hidden || tools.querySelector("[role=status]"))) {
+      page.scrollTop += line.top - frame.top - frame.height / 5;
+      wentTo = page.scrollTop;
+    }
+  }
+  page.addEventListener("scroll", () => { if (Math.abs(page.scrollTop - wentTo) > 2) { along = false; scrolled = performance.now(); } });
+  const saidIn = (r: Run, words: Text): Said[] => !r.text ? [{ at: r.at!, words, from: 0, to: words.length }]
+    : [...words.data.matchAll(/\S+/g)].slice(0, r.times.length).map((m, i) => ({ at: r.times[i], words, from: m.index, to: m.index + m[0].length }));
 
   // A link, because a button can't wrap over two lines.
   const doubtful = (r: Run, onclick: (e: MouseEvent) => void) => el("a", { href: "#", role: "button", draggable: false, class: "doubt", title: `${w.doubt[r.reason!]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`,
@@ -626,6 +665,7 @@ function readScreen(): Child[] {
   function drawGroup(g: Group, paragraphs: Transcript["paragraphs"], block?: Block): void {
     let n = 0;
     g.doubts = [];
+    g.said = [];
     g.box.replaceChildren(...paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" }, clockAt(p.start),
       el("p", { lang: "fa", dir: "rtl", title: block && w.clickToEdit, class: block && "typable", onclick: (e: MouseEvent) => {
         if (block && !(e.target as HTMLElement).closest(".doubt, .typing") && getSelection()!.isCollapsed) openBox(g, block.text.length - caretAt(e, block), block.text); // selecting is for copying
@@ -634,6 +674,7 @@ function readScreen(): Child[] {
         if (r.at === null) {
           const words = document.createTextNode(space + r.text);
           offsets.set(words, from - space.length);
+          g.said.push(...saidIn(r, words));
           return words;
         }
         const at = r.at;
@@ -641,6 +682,7 @@ function readScreen(): Child[] {
           show(doubts.findIndex((d) => d.at === at));
           if (!e.detail) tools.querySelector("button")?.focus({ preventScroll: true }); // with the keyboard
         });
+        g.said.push(...saidIn(r, (r.text ? node : node.firstChild!).firstChild as Text));
         g.doubts.push({ node, tick: tickAt(at), at, reach: () => node.scrollIntoView({ block: "center" }), offer: () => offer(g, node, at, r.text, block, from, to) });
         return [space, node];
       })))));
@@ -686,6 +728,7 @@ function readScreen(): Child[] {
     const places: Text[] = [];
     const words = (t: string, at: number) => { const node = document.createTextNode(t); offsets.set(node, at); places.push(node); box.append(node); };
     g.doubts = [];
+    g.said = g.said.map(({ at }) => ({ at, from: 0, to: 0 })); // her letters move while she types
     g.drawn = "";
     if (unkept !== undefined) words(unkept, 0); // the places come back with the next save
     else {
@@ -792,8 +835,12 @@ function readScreen(): Child[] {
   const seek = el("input", { type: "range", dir: "ltr", min: 0, max: Math.floor(text.seconds), step: 1, value: 0, "aria-label": w.position, "aria-orientation": "vertical",
     oninput: () => { wanted = sound.currentTime = Number(seek.value); showTime(); } });
   const now = el("span"), handle = el("div", { class: "handle", "aria-hidden": "true" }, now);
-  const wave = ribbon(text.id);
+  const wave = ribbon(text.loud);
   const picture = svg("0 0 380 1000", [["path", { class: "wait", d: wave }], ["path", { class: "wave heard", d: wave }]], { preserveAspectRatio: "none" });
+  if (!text.loud && text.sound) api().loudness(text.id).then((loud) => {
+    text.loud = loud;
+    for (const line of picture.children) line.setAttribute("d", ribbon(loud));
+  }).catch(console.error); // it stays thin
   const heard = picture.querySelector<SVGPathElement>(".heard")!;
   function showTime(): void {
     const at = place(sound.currentTime);
@@ -807,10 +854,18 @@ function readScreen(): Child[] {
     play.replaceChildren(playIcon(sound.paused));
     play.setAttribute("aria-label", sound.paused ? w.play : w.stopPlaying);
   };
+  const skip = (by: number) => el("button", { type: "button", title: w.skip(by), "aria-label": w.skip(by), "data-key": `skip${by}`,
+    onclick: () => { wanted = sound.currentTime = Math.max(0, Math.min(text.seconds, sound.currentTime + by)); showTime(); } }, icon(by < 0 ? BACK : FORTH, 20), whole(SKIP));
+  const speeds = SPEEDS.map((times) => el("button", { type: "button", title: w.playSpeed(times), "aria-label": w.playSpeed(times), "data-key": `speed${times}`, onclick: () => setSpeed(times) }, `${whole(times)}×`));
+  const showSpeed = () => speeds.forEach((b, i) => b.setAttribute("aria-pressed", String(sound.playbackRate === SPEEDS[i])));
   sound.ontimeupdate = showTime;
-  sound.onplay = sound.onpause = showPlay;
+  sound.onplay = () => { showPlay(); along = true; follow(); };
+  sound.onpause = () => { showPlay(); follow(); };
+  sound.onratechange = () => { showSpeed(); follow(); };
+  sound.onseeking = () => { along = true; scrolled = -Infinity; follow(); };
   showTime();
   showPlay();
+  showSpeed();
 
   const keys = el("div", { class: "keys" });
   function showKeys(): void {
@@ -837,6 +892,7 @@ function readScreen(): Child[] {
     requestAnimationFrame(() => boxes.forEach(grow)); // their height is known only on the page
   }
   if (text.spot >= 0) requestAnimationFrame(() => show(text.spot, false)); // after changing the language, or beginning to edit
+  requestAnimationFrame(follow); // it may be playing already, for example after changing the language
   page.append(el("div", { class: "sheet", dir: "rtl" }, editing ? blocks() : groups.map((g) => g.box)), tools);
   const file = (work: (id: number) => Promise<boolean>) => async () => { if (!(await work(text.id))) notice(w.textGone); };
   return [el("div", { class: "reading" },
@@ -853,7 +909,7 @@ function readScreen(): Child[] {
       page),
     text.sound
       ? el("aside", { class: "player", "aria-label": w.play },
-          track, keys)
+          track, el("div", { class: "pace", dir: "ltr" }, skip(-SKIP), skip(SKIP), speeds), keys) // like every player, not mirrored
       : el("aside", { class: "player" }, el("p", {}, w.soundMoved)))];
 }
 
@@ -976,7 +1032,8 @@ function settingsScreen(): Child[] {
     place("online", w.onlineTitle, "ElevenLabs Scribe v3", online.ready
       ? [el("p", { class: "thin" }, w.keySaved(online.service)), el("p", {}, w.onlineSound(online.service)), el("div", {}, link(w.forgetKey, () => act(async () => { await api().forget_key(); credit = null; })))]
       : [el("label", { htmlFor: "key" }, w.keyLabel), keyBox, el("div", {}, link(w.saveKey, saveKey))]),
-    section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, chooseFolder))),
+    section(w.folderTitle, path(folder), el("div", { class: "row" }, link(w.openFolder, openFolder), link(w.change, chooseFolder),
+      el("label", { class: "pick last" }, el("input", { type: "checkbox", checked: state!.follow, "data-key": "follow", onchange: (e: Event) => { const on = (e.target as HTMLInputElement).checked; act(() => api().set_follow(on)); } }), w.follow))),
     section(w.credit, money()), aboutSection()),
     bar(el("p", {}, w.placeNote), button(w.toList, () => go("list"), "main", { "data-key": "go" }))];
 }

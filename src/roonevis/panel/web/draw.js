@@ -48,6 +48,7 @@ const STATUS = {
 const icon = (d, size = 14, kind = "") => svg("0 0 14 14", [["path", { d }]], { class: `icon ${kind}`, width: String(size), height: String(size) });
 const PLAY = "M4 2l16 10L4 22z", PAUSE = "M6 2v20M16 2v20";
 const playIcon = (paused) => svg("0 0 22 24", [["path", { d: paused ? PLAY : PAUSE, class: paused ? "full" : "" }]], { class: "icon", width: "20", height: "22" });
+const BACK = "M3.2 3.1A5.4 5.4 0 1 1 1.6 7M3.4 .6L3.2 3.3L5.9 3.6", FORTH = "M10.8 3.1A5.4 5.4 0 1 0 12.4 7M10.6 .6L10.8 3.3L8.1 3.6";
 const ALERT = "M17 9v10M17 24.5v.1", ARRIVING = "M17 8v15M11 17.5l6 6l6-6";
 const sign = (d) => svg("0 0 34 34", [["circle", { cx: 17, cy: 17, r: 16 }], ["path", { d }]], { class: "icon", width: "34", height: "34" });
 const doubtSign = () => svg("0 0 20 20", [["circle", { cx: 10, cy: 10, r: 9 }], ["path", { d: "M7.6 7.8a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.8-1.2 1.6M10 14.3v.1" }]], { class: "icon", width: "17", height: "17" });

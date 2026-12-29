@@ -3,9 +3,11 @@
 import json
 import time
 
+import numpy as np
 import pytest
 from tones import make
 
+from roonevis import audio, output
 from roonevis.model import Mark, Word
 from roonevis.panel.api import Api, pick_out
 
@@ -147,3 +149,69 @@ def test_the_last_sentences_stay_while_paused(api, tmp_path):
     api._store.save_plan(id, [(0, 20), (20, 40)])
     api._store.save_piece(id, 0, [Word("سلام", 1, 2), Word("بچه‌ها", 2, 3)], 0.5)
     assert api.state()["files"][0]["state"] == "waiting" and api.state()["recent"] == "سلام بچه‌ها"
+
+
+def test_the_drawing_shows_where_it_is_loud(tmp_path):
+    make(tmp_path / "a.wav", 2 * audio.POINTS, pauses=0, silence=(32, 64))
+    loud = audio.shape(audio.loudness_of(tmp_path / "a.wav"))  # a point is two seconds
+    assert len(loud) == audio.POINTS and all(0 <= v <= 1 for v in loud)
+    assert min(loud[1:15] + loud[33:47]) > 0.7 and max(loud[17:31]) < 0.1
+    audio.decode(tmp_path / "a.wav", tmp_path / "a.pcm")
+    assert np.allclose(audio.loudness_of(tmp_path / "a.wav"), audio.loudness(tmp_path / "a.pcm"), atol=0.01)
+
+
+def test_the_drawing_of_strange_recordings():
+    silent, short = np.full(6000, -100.0), np.array([-20.0, -100.0])
+    assert max(audio.shape(silent)) < 0.1, "silence is not blown up"
+    assert len(audio.shape(short)) == audio.POINTS and audio.shape(short)[0] == 1 and audio.shape(short)[-1] < 0.1
+    assert audio.shape(np.array([])) == [0.0] * audio.POINTS
+    bang = np.full(6000, -30.0)
+    bang[3000:3010] = 0
+    assert np.median(audio.shape(bang)) > 0.9, "one bang doesn't flatten the rest"
+
+
+def test_the_drawing_is_kept_and_an_older_text_gets_one(api, tmp_path):
+    make(tmp_path / "a.wav", 40, silence=(10, 30))
+    api.add([str(tmp_path / "a.wav")])
+    api.start("local")
+    until = time.monotonic() + 40
+    while api.state()["files"][0]["state"] != "done":
+        assert time.monotonic() < until
+        time.sleep(0.1)
+    id = api.state()["files"][0]["id"]
+    kept = api.transcript(id)["loud"]
+    assert len(kept) == audio.POINTS
+    api._store.db.execute("DELETE FROM shapes")  # as after the update from 0.5.0
+    assert api.transcript(id)["loud"] is None
+    assert np.allclose(api.loudness(id), kept, atol=0.01)
+    assert api.transcript(id)["loud"] == api.loudness(id)
+    api._store.db.execute("DELETE FROM shapes")
+    (tmp_path / "a.wav").write_bytes(b"x" * 500)
+    assert api.loudness(id) is None
+    (tmp_path / "a.wav").unlink()
+    assert api.loudness(id) is None
+
+
+def test_every_shown_word_has_its_time():
+    words = [Word("یک", 0, 1), Word("دو سه", 1, 2), Word("چهار", 6, 7)]
+    runs = pick_out(words, [Mark(1, 2, "unsure"), Mark(3, 5, "unwritten")])
+    assert [r["times"] for r in runs] == [[0], [1, 1.5], [], [6]]
+    assert all(len(r["times"]) == len(r["text"].split()) for r in runs)
+
+
+def test_words_keep_their_times_after_a_correction(api, tmp_path):
+    make(tmp_path / "a.wav", 5)
+    id, _ = api._store.add(tmp_path / "a.wav", 5)
+    words = [Word(t, i, i + 0.5) for i, t in enumerate("یک دو سه چهار".split())]
+    (tmp_path / "texts").mkdir()
+    path, digest = output.write(b"x", tmp_path / "texts", "a")
+    api._store.finish(id, "x", words, [], [], path, digest)
+    run = api.edit(id, 0, "یک دو تازه تازه سه چهار")["text"]["paragraphs"][0]["runs"][0]
+    said = dict(zip(run["text"].split(), run["times"], strict=True))
+    assert said["دو"] == 1 and said["سه"] == 2 and said["چهار"] == 3 and 1 < said["تازه"] <= 2
+
+
+def test_the_text_follows_the_sound_until_she_turns_it_off(api, tmp_path):
+    assert api.state()["follow"] is True
+    api.set_follow(False)
+    assert Api(tmp_path, demo=True).state()["follow"] is False
