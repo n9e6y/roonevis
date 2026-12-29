@@ -1,10 +1,21 @@
-![رونویس](.github/pictures/social.png)
+<p align="center"><img src="src/roonevis/panel/web/logo.svg" width="96" alt=""></p>
 
-# Roonevis (رونویس)
+<h1 align="center">Roonevis (رونویس)</h1>
+
+<p align="center">
+  Long Persian recordings become complete Persian text files.<br>
+  Free, private, and on your own computer.
+</p>
+
+<p align="center">
+  <a href="https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp; <a href="#install">Install</a>
+  &nbsp;·&nbsp; <a href="#on-this-computer-or-online">Computer or online</a>
+  &nbsp;·&nbsp; <a href="https://github.com/n9e6y/roonevis/releases">What's new</a>
+</p>
+<p align="center"><sub>64-bit Windows 10 or 11 &nbsp;·&nbsp; Persian and English menus</sub></p>
 
 Roonevis is a free Windows app that turns long Persian recordings, such as classroom lessons, into complete Persian text files. It works on your own computer, without internet. It is made for people who don't want to deal with technology: one setup file prepares everything, and the window speaks Persian or English.
-
-**[Download for Windows](https://github.com/n9e6y/roonevis/releases/latest/download/Roonevis-Setup.exe)** (64-bit Windows 10 or 11)
 
 ![Six recordings, and the choice between writing them on this computer or online](.github/pictures/choose.png)
 
