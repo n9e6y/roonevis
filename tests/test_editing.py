@@ -56,6 +56,34 @@ def test_a_place_she_dealt_with_herself_is_gone_and_the_others_stay():
     assert 20 <= parts[0].words[1].start < parts[0].words[1].end <= 80, "so the word is there, and not in the other place"
 
 
+def test_writing_much_in_one_place_leaves_the_other_place_in_the_same_pause():
+    words, marks = [Word("یک", 0, 1), Word("دو", 40, 41)], [Mark(2, 8, "damaged"), Mark(12, 30, "unwritten")]
+    assert editing.apply(words, marks, [0], {0: "یک " + "نو " * 14 + "دو"}, {2})[1] == marks[1:]
+
+
+def test_dealing_with_one_place_never_hides_another_also_among_repeated_words():
+    dice = random.Random(3)
+    for _ in range(4000):
+        words, marks, at = [], [], 0.0
+        for _ in range(dice.randrange(2, 9)):
+            words.append(Word(dice.choice("اب"), at, at + 0.8))
+            if dice.random() < 0.3:
+                marks.append(Mark(at, at + 0.8, "unsure"))
+            at += 1
+            if dice.random() < 0.3:
+                long = dice.choice([1.5, 6])
+                marks.append(Mark(at, at + long, "unwritten"))
+                at += long + 0.2
+        if not marks:
+            continue
+        mine = dice.choice(marks)
+        new = dice.choice([[], ["ت"], ["ا"], ["ب", "ا"]])
+        typed = [w.text for w in words if w.end <= mine.start] + new + [w.text for w in words if w.start >= mine.end]
+        parts, left = editing.apply(words, marks, [0], {0: " ".join(typed)}, {mine.start})
+        assert left == [m for m in marks if m != mine], (words, marks, mine, typed)
+        assert [w.text for w in parts[0].words] == typed
+
+
 def test_a_paragraph_can_be_split_and_emptied():
     parts, _ = editing.apply(WORDS, [], BREAKS, {0: "سلام\n\nبچه‌ها خوبید\n", 1: "  "})
     assert texts(parts) == ["سلام", "بچه‌ها خوبید", ""] and [p.of for p in parts] == [0, 0, 1]
@@ -122,6 +150,14 @@ def test_a_place_can_be_ticked_and_unticked_without_touching_the_text(api, tmp_p
     assert api.text.read_text("utf-8") == before
     with pytest.raises(ValueError):
         api.heard(api.id, 6)
+
+
+def test_every_counted_place_is_on_the_screen_also_inside_a_bigger_one(api):
+    marks = [Mark(0, 3, "repeat"), Mark(1.5, 2, "unwritten"), Mark(10, 12, "repeat"), Mark(11.2, 11.5, "unwritten")]
+    file = api._store.file(api.id)
+    api._store.finish(api.id, "x", WORDS, marks, [], Path(file["text_path"]), file["text_digest"])
+    shown = marks_on_screen(api.transcript(api.id))
+    assert sorted(shown) == [m.start for m in marks]
 
 
 def test_a_tick_makes_no_second_file_beside_one_she_changed(api):

@@ -1,5 +1,7 @@
 """Finding passages she should listen to. Checks mark. They never change or remove a word."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from .audio import FRAME
@@ -52,7 +54,16 @@ def unsure(words: list[Word], tuning: Tuning) -> list[Mark]:
 
 
 def tidy(marks: list[Mark]) -> list[Mark]:
-    """In order, with touching marks merged."""
+    """In order, with touching marks merged. But sound that nobody wrote stays a place of its own, one for each
+    pause: she could deal with the word beside it, and never learn that half a minute is missing."""
+    missing = [m for m in marks if m.reason == "unwritten"]
+    starts = {m.start for m in missing}
+    others = [replace(m, start=m.start + 0.001) if m.start in starts else m  # a place is known by where it starts
+              for m in _merged([m for m in marks if m.reason != "unwritten"])]
+    return sorted(missing + others, key=lambda m: (m.start, m.end))
+
+
+def _merged(marks: list[Mark]) -> list[Mark]:
     result: list[Mark] = []
     for mark in sorted(marks, key=lambda m: (m.start, m.end)):
         if result and mark.start <= result[-1].end + 0.3:

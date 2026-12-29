@@ -567,12 +567,15 @@ function readScreen(): Child[] {
   // What she typed there and Python doesn't have yet. Until then the paragraph on screen is older than her text.
   const notKept = (g: Group): string | undefined => { const t = g.of === null ? undefined : typedIn(text.id, g.of); return t && !t.kept ? t.text : undefined; };
 
+  const asIs = (g: Group) => text.paragraphs.filter((p) => p.of === g.of);
+  const older = (g: Group) => notKept(g) !== undefined || g.drawn !== JSON.stringify(asIs(g)); // the screen is a moment behind
+
   function lay(): void {
     const blocks = new Map(blocksOf(text).map((b) => [b.of, b]));
     for (const g of groups) {
-      const mine = text.paragraphs.filter((p) => p.of === g.of), now = JSON.stringify(mine);
+      const mine = asIs(g), now = JSON.stringify(mine);
       if (g === typingIn || g.drawn === now) continue;
-      if (notKept(g) !== undefined) { if (!g.box.querySelector("textarea, .typing")) openBox(g, blocks.get(g.of!)!); continue; } // not saved yet: keep showing her words
+      if (notKept(g) !== undefined) { if (!g.box.querySelector("textarea, .typing")) openBox(g); continue; } // not saved yet: keep showing her words
       g.drawn = now;
       drawGroup(g, mine, g.of === null ? undefined : blocks.get(g.of));
     }
@@ -592,7 +595,7 @@ function readScreen(): Child[] {
     g.doubts = [];
     g.box.replaceChildren(...paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" }, clockAt(p.start),
       el("p", { lang: "fa", dir: "rtl", title: block && w.clickToEdit, class: block && "typable", onclick: (e: MouseEvent) => {
-        if (block && !(e.target as HTMLElement).closest(".doubt, .typing") && getSelection()!.isCollapsed) openBox(g, block, caretAt(e, block)); // selecting is for copying
+        if (block && !(e.target as HTMLElement).closest(".doubt, .typing") && getSelection()!.isCollapsed) openBox(g, block.text.length - caretAt(e, block), block.text); // selecting is for copying
       } }, p.runs.map((r, i): Child => {
         const space = i ? " " : "", { from, to } = block?.runs[n++] ?? { from: 0, to: 0 };
         if (r.at === null) {
@@ -628,7 +631,10 @@ function readScreen(): Child[] {
     else calmly(lay);
   }
 
-  function openBox(g: Group, block: Block, caret?: number): void {
+  // Always with the newest text: a click can come before the paragraph was drawn again.
+  // `fromEnd` is where she clicked in the text `seen` on the screen, counted from its end.
+  function openBox(g: Group, fromEnd?: number, seen = ""): void {
+    const block = blocksOf(text).find((b) => b.of === g.of)!;
     const before = notKept(g) ?? block.text;
     const box = el("textarea", { class: "here", value: before, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
       oninput: () => { grow(box); type(text.id, block.of, box.value); },
@@ -639,7 +645,9 @@ function readScreen(): Child[] {
     g.drawn = "";
     g.box.replaceChildren(el("div", { class: "part" }, clockAt(block.start), box));
     grow(box);
-    if (caret === undefined) return;
+    if (fromEnd === undefined) return;
+    const after = before.endsWith(seen.slice(seen.length - fromEnd)); // what changed was before the caret
+    const caret = Math.max(0, Math.min(before.length, after ? before.length - fromEnd : seen.length - fromEnd));
     box.focus({ preventScroll: true });
     box.setSelectionRange(caret, caret);
   }
@@ -647,7 +655,7 @@ function readScreen(): Child[] {
   // What she can do with one doubtful place, right under it.
   function offer(g: Group, node: HTMLElement, at: number, words: string, block: Block | undefined, from: number, to: number): void {
     if (!node.isConnected) return; // drawn again in the meantime, for example in the other language
-    offerLater = notKept(g) !== undefined;
+    offerLater = older(g);
     if (offerLater) { tools.hidden = true; return; } // an instant, until the change before this one is saved
     const tool = (picture: string, name: string, onclick: () => void) => el("button", { type: "button", onclick }, icon(picture, 17), name);
     const withWords = (now: string) => block ? [block.text.slice(0, from), now, block.text.slice(to)].join(" ").replace(/ +/g, " ") : "";

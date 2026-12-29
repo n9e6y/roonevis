@@ -6,7 +6,7 @@ from tones import ToneEngine, make
 
 from roonevis import audio, checks, cutting, output
 from roonevis.joining import join
-from roonevis.model import Word
+from roonevis.model import Mark, Word
 from roonevis.persian import fix_letters
 from roonevis.tuning import Tuning
 from roonevis.worker import Worker
@@ -154,3 +154,12 @@ def test_the_small_copy_is_complete_and_in_time(tmp_path):
         part = slice(second * audio.RATE, (second + 1) * audio.RATE)
         assert np.mean(after[part] ** 2) == pytest.approx(np.mean(before[part] ** 2), rel=0.3, abs=1e-4)
     assert np.corrcoef(before, after)[0, 1] > 0.95
+
+
+def test_unwritten_sound_is_never_hidden_inside_another_mark():
+    marks = [Mark(10, 10.5, "unsure"), Mark(10.5, 40, "unwritten"), Mark(40.1, 40.4, "unsure"), Mark(40.5, 41, "seam")]
+    assert checks.tidy(marks) == [*marks[:2], Mark(40.1, 41, "unsure")]
+    same = checks.tidy([Mark(0, 0.8, "damaged"), Mark(0, 5, "unwritten")])
+    assert len({m.start for m in same}) == 2, "each can be ticked by itself"
+    around = [Mark(1, 21, "unwritten"), Mark(21.2, 40, "unwritten")]
+    assert checks.tidy(around) == around, "correcting the short word between them must not take them along"

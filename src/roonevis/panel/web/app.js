@@ -531,15 +531,17 @@ function readScreen() {
     const groups = editing ? [] : [...new Set(text.paragraphs.map((p) => p.of))].map((of) => ({ of, box: el("div", { class: "group" }), drawn: "", doubts: [] }));
     // What she typed there and Python doesn't have yet. Until then the paragraph on screen is older than her text.
     const notKept = (g) => { const t = g.of === null ? undefined : typedIn(text.id, g.of); return t && !t.kept ? t.text : undefined; };
+    const asIs = (g) => text.paragraphs.filter((p) => p.of === g.of);
+    const older = (g) => notKept(g) !== undefined || g.drawn !== JSON.stringify(asIs(g)); // the screen is a moment behind
     function lay() {
         const blocks = new Map(blocksOf(text).map((b) => [b.of, b]));
         for (const g of groups) {
-            const mine = text.paragraphs.filter((p) => p.of === g.of), now = JSON.stringify(mine);
+            const mine = asIs(g), now = JSON.stringify(mine);
             if (g === typingIn || g.drawn === now)
                 continue;
             if (notKept(g) !== undefined) {
                 if (!g.box.querySelector("textarea, .typing"))
-                    openBox(g, blocks.get(g.of));
+                    openBox(g);
                 continue;
             } // not saved yet: keep showing her words
             g.drawn = now;
@@ -563,7 +565,7 @@ function readScreen() {
         g.doubts = [];
         g.box.replaceChildren(...paragraphs.filter((p) => p.runs.length).map((p) => el("div", { class: "part" }, clockAt(p.start), el("p", { lang: "fa", dir: "rtl", title: block && w.clickToEdit, class: block && "typable", onclick: (e) => {
                 if (block && !e.target.closest(".doubt, .typing") && getSelection().isCollapsed)
-                    openBox(g, block, caretAt(e, block)); // selecting is for copying
+                    openBox(g, block.text.length - caretAt(e, block), block.text); // selecting is for copying
             } }, p.runs.map((r, i) => {
             const space = i ? " " : "", { from, to } = block?.runs[n++] ?? { from: 0, to: 0 };
             if (r.at === null) {
@@ -604,7 +606,10 @@ function readScreen() {
         else
             calmly(lay);
     }
-    function openBox(g, block, caret) {
+    // Always with the newest text: a click can come before the paragraph was drawn again.
+    // `fromEnd` is where she clicked in the text `seen` on the screen, counted from its end.
+    function openBox(g, fromEnd, seen = "") {
+        const block = blocksOf(text).find((b) => b.of === g.of);
         const before = notKept(g) ?? block.text;
         const box = el("textarea", { class: "here", value: before, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
             oninput: () => { grow(box); type(text.id, block.of, box.value); },
@@ -620,8 +625,10 @@ function readScreen() {
         g.drawn = "";
         g.box.replaceChildren(el("div", { class: "part" }, clockAt(block.start), box));
         grow(box);
-        if (caret === undefined)
+        if (fromEnd === undefined)
             return;
+        const after = before.endsWith(seen.slice(seen.length - fromEnd)); // what changed was before the caret
+        const caret = Math.max(0, Math.min(before.length, after ? before.length - fromEnd : seen.length - fromEnd));
         box.focus({ preventScroll: true });
         box.setSelectionRange(caret, caret);
     }
@@ -629,7 +636,7 @@ function readScreen() {
     function offer(g, node, at, words, block, from, to) {
         if (!node.isConnected)
             return; // drawn again in the meantime, for example in the other language
-        offerLater = notKept(g) !== undefined;
+        offerLater = older(g);
         if (offerLater) {
             tools.hidden = true;
             return;

@@ -211,7 +211,8 @@ class Api:
                 mine.append(marks[used])
                 used += 1
             runs = pick_out(part, mine)
-            tail = [m for m in mine if not part or m.start >= part[-1].end]
+            there = {r["at"] for r in runs}
+            tail = [m for m in mine if m.start not in there]  # after the last word, or inside a bigger place
             runs += [{"text": "", "at": m.start, "reason": m.reason} for m in tail]
             shown.append({"of": of, "start": start, "runs": runs})
         if not parts:
