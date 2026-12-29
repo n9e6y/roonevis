@@ -540,13 +540,21 @@ function readScreen() {
             if (g === typingIn || g.drawn === now)
                 continue;
             if (notKept(g) !== undefined) {
-                if (!g.box.querySelector("textarea, .typing"))
+                if (!g.box.querySelector(".here, .typing"))
                     openBox(g);
                 continue;
             } // not saved yet: keep showing her words
             g.drawn = now;
             drawGroup(g, mine, g.of === null ? undefined : blocks.get(g.of));
         }
+        layTicks();
+        const again = doubts.find((d) => d.at === chosen);
+        if (again?.node && (offerLater || !tools.hidden))
+            again.offer();
+        undo.hidden = !text.edited;
+        showKeys();
+    }
+    function layTicks() {
         for (const d of doubts)
             d.tick.remove();
         doubts = groups.flatMap((g) => g.doubts);
@@ -555,11 +563,10 @@ function readScreen() {
         const again = doubts.find((d) => d.at === chosen);
         for (const n of [again?.node, again?.tick])
             n?.classList.add("now");
-        if (again?.node && (offerLater || !tools.hidden))
-            again.offer();
-        undo.hidden = !text.edited;
-        showKeys();
     }
+    // A link, because a button can't wrap over two lines.
+    const doubtful = (r, onclick) => el("a", { href: "#", role: "button", draggable: false, class: "doubt", title: `${w.doubt[r.reason]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`,
+        onclick: (e) => { e.preventDefault(); onclick(e); } }, r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason]}]`), "\u2060", doubtSign());
     function drawGroup(g, paragraphs, block) {
         let n = 0;
         g.doubts = [];
@@ -574,13 +581,11 @@ function readScreen() {
                 return words;
             }
             const at = r.at;
-            // A link, because a button can't wrap over two lines.
-            const node = el("a", { href: "#", role: "button", class: "doubt", title: `${w.doubt[r.reason]}${lang === "fa" ? "،" : ","} ${w.clickToHear}`, onclick: (e) => {
-                    e.preventDefault();
-                    show(doubts.findIndex((d) => d.at === at));
-                    if (!e.detail)
-                        tools.querySelector("button")?.focus({ preventScroll: true }); // with the keyboard
-                } }, r.text || el("span", { lang, dir: "auto" }, `[${w.doubt[r.reason]}]`), "\u2060", doubtSign());
+            const node = doubtful(r, (e) => {
+                show(doubts.findIndex((d) => d.at === at));
+                if (!e.detail)
+                    tools.querySelector("button")?.focus({ preventScroll: true }); // with the keyboard
+            });
             g.doubts.push({ node, tick: tickAt(at), at, reach: () => node.scrollIntoView({ block: "center" }), offer: () => offer(g, node, at, r.text, block, from, to) });
             return [space, node];
         })))));
@@ -606,31 +611,61 @@ function readScreen() {
         else
             calmly(lay);
     }
-    // Always with the newest text: a click can come before the paragraph was drawn again.
+    // Her paragraph as it stands, but to type in. The doubtful places stay where they are, each as one piece: a click on one
+    // does the same as always. Always with the newest text: a click can come before the paragraph was drawn again.
     // `fromEnd` is where she clicked in the text `seen` on the screen, counted from its end.
     function openBox(g, fromEnd, seen = "") {
-        const block = blocksOf(text).find((b) => b.of === g.of);
-        const before = notKept(g) ?? block.text;
-        const box = el("textarea", { class: "here", value: before, lang: "fa", dir: "rtl", spellcheck: false, rows: 1, "aria-label": w.editPart(clock(block.start)),
-            oninput: () => { grow(box); type(text.id, block.of, box.value); },
+        const block = blocksOf(text).find((b) => b.of === g.of), unkept = notKept(g);
+        let before = unkept ?? block.text;
+        // \uE000 and \uE001 stand for the edges of a doubtful place. A letter typed right against one is a word of its own: on the
+        // screen the edge looks like a gap. A comma or a half-space there does belong to it.
+        const plain = (t) => t.replace(/\u2060/g, "").replace(/(?<=[\p{L}\p{N}])\uE000|\uE001(?=[\p{L}\p{N}])/gu, " ").replace(/[\uE000\uE001]/g, "").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
+        const read = (node) => node instanceof Text ? node.data : node instanceof HTMLElement && node.dataset.words !== undefined ? `\uE000${node.dataset.words}\uE001`
+            : node.nodeName === "BR" ? "\n" : (node.nodeName === "DIV" && node !== box ? "\n" : "") + [...node.childNodes].map(read).join("");
+        const box = el("div", { class: "here", role: "textbox", "aria-multiline": "true", contentEditable: "plaintext-only", lang: "fa", dir: "rtl", spellcheck: false, "aria-label": w.editPart(clock(block.start)),
+            oninput: () => type(text.id, block.of, plain(read(box))),
             onfocus: () => { typingIn = g; tools.hidden = true; },
-            onblur: () => leave(g, before, box.value === before ? null : box.value),
+            onblur: () => { const now = plain(read(box)); leave(g, before, now === plain(before) ? null : now); before = now; },
+            oncopy: (e) => take(e), oncut: (e) => { take(e); setTimeout(() => document.execCommand("delete")); },
             onkeydown: (e) => { if (e.key === "Escape")
                 box.blur(); } });
-        for (const d of g.doubts) {
-            d.node = undefined;
-            d.offer = undefined;
-            d.reach = () => box.scrollIntoView({ block: "center" });
-        }
+        const take = (e) => {
+            e.preventDefault();
+            e.clipboardData.setData("text/plain", plain(read(getSelection().getRangeAt(0).cloneContents())));
+        };
+        const places = [];
+        const words = (t, at) => { const node = document.createTextNode(t); offsets.set(node, at); places.push(node); box.append(node); };
+        g.doubts = [];
         g.drawn = "";
+        if (unkept !== undefined)
+            words(unkept, 0); // the places come back with the next save
+        else {
+            let n = 0;
+            asIs(g).forEach((p, line) => p.runs.forEach((r, i) => {
+                const { from, to } = block.runs[n++], space = i ? " " : line ? "\n" : "";
+                if (r.at === null)
+                    return words(space + r.text, from - space.length);
+                const at = r.at;
+                const node = doubtful(r, () => { box.blur(); show(doubts.findIndex((d) => d.at === at)); });
+                node.contentEditable = "false";
+                node.dataset.words = r.text;
+                words(space || "\u2060", from - space.length); // the caret needs a letter beside it, even one that nobody sees
+                box.append(node);
+                if (i === p.runs.length - 1)
+                    words("\u2060", to);
+                g.doubts.push({ node, tick: tickAt(at), at, reach: () => node.scrollIntoView({ block: "center" }), offer: () => { offerLater = true; } });
+            }));
+        }
         g.box.replaceChildren(el("div", { class: "part" }, clockAt(block.start), box));
-        grow(box);
+        layTicks();
         if (fromEnd === undefined)
             return;
         const after = before.endsWith(seen.slice(seen.length - fromEnd)); // what changed was before the caret
         const caret = Math.max(0, Math.min(before.length, after ? before.length - fromEnd : seen.length - fromEnd));
         box.focus({ preventScroll: true });
-        box.setSelectionRange(caret, caret);
+        const node = places.findLast((t) => offsets.get(t) <= caret) ?? places[0];
+        if (node)
+            getSelection().collapse(node, Math.max(0, Math.min(node.data.length, caret - offsets.get(node))));
     }
     // What she can do with one doubtful place, right under it.
     function offer(g, node, at, words, block, from, to) {

@@ -154,12 +154,14 @@ p.live { justify-content: center; font-size: 18px; font-weight: 300; line-height
 .part textarea:focus { outline: 0; border-color: var(--blue); }
 .part textarea::selection { background: var(--doubt); }
 .doubt { color: var(--ink); text-decoration: none; background: var(--doubt); border-bottom: 1.5px dashed var(--blue); padding: 2px 9px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.doubt span { user-select: none; -webkit-user-select: none; }
 .doubt .icon { display: inline-block; vertical-align: -2px; margin-inline-start: 7px; }
 .doubt.now { outline: 1.5px solid var(--blue); outline-offset: 1px; }
 .group { display: contents; }
 .typable { position: relative; cursor: text; }
 .typable:hover::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: -14px; width: 2px; background: var(--hair); }
-.part textarea.here { width: calc(100% + 26px); margin-inline: -14px -12px; }
+.here { margin-inline-start: -14px; padding-inline-start: 12px; border-inline-start: 2px solid var(--hair); font-size: 20px; font-weight: 400; line-height: 2.15; overflow-wrap: anywhere; white-space: pre-wrap; cursor: text; }
+.here:focus { outline: 0; border-color: var(--blue); }
 .typing { display: inline-block; min-width: 90px; max-width: 100%; padding: 0 9px; line-height: 1.8; background: var(--doubt); outline: 2px solid var(--blue); cursor: text; }
 .tools { position: absolute; z-index: 1; display: flex; align-items: stretch; background: var(--paper); border: 1px solid var(--ink); font-size: 18px; white-space: nowrap; }
 .tools > * { min-height: 46px; padding: 0 16px; display: flex; align-items: center; gap: 9px; }
