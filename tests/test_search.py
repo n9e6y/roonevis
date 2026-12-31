@@ -61,7 +61,7 @@ def add(api, tmp_path, name: str, text: str) -> int:
     (tmp_path / f"{name}.wav").write_bytes(name.encode() * 50)
     id, _ = api._store.add(tmp_path / f"{name}.wav", 600)
     path = tmp_path / f"{name}.txt"
-    path.write_text(text)
+    path.write_bytes(text.encode())
     from roonevis import output
     api._store.finish(id, "x", [Word(t, i * 2, i * 2 + 1) for i, t in enumerate(text.split())], [], [], path, output.digest(text.encode()))
     return id
