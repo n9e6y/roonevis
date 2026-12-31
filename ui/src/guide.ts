@@ -36,8 +36,8 @@ const guideFa = (): GuideText => ({
   recording: "فایل صوتی", textFile: "فایل متنی", lesson: "ریاضی، جلسهٔ ۱",
   files: [
     "نام متن همان نام فایل صوتی است. اگر آن نام گرفته شده باشد، یک شماره هم می‌گیرد.",
-    "هر چه در «خواندن» درست کنید در همین فایل هم نوشته می‌شود. متن را به‌صورت Word یا PDF هم می‌توانید ذخیره کنید.",
-    "فایلی که بیرون از برنامه عوض کرده‌اید هیچ‌وقت بازنویسی نمی‌شود، و برداشتن از فهرست فایلی را پاک نمی‌کند.",
+    "هر چه در «خواندن» درست کنید در همین فایل هم نوشته می‌شود. متن را به‌صورت Word، PDF یا زیرنویس هم می‌توانید ذخیره کنید.",
+    "فایلی که بیرون از برنامه عوض کرده‌اید هیچ‌وقت بازنویسی نمی‌شود، و برداشتن از فهرست فایلی را پاک نمی‌کند. متن‌های قدیمی را با «جستجو» پیدا کنید.",
   ],
   compared: "مقایسه",
   where: [
@@ -96,8 +96,8 @@ const guideEn = (): GuideText => ({
   recording: "Recording", textFile: "Text file", lesson: "ریاضی، جلسهٔ ۱",
   files: [
     "The text has the same name as the recording. If that name is taken, it also gets a number.",
-    "What you correct in “Read” is written to this file too. You can also save the text as Word or PDF.",
-    "A file you changed outside the app is never overwritten, and removing something from the list deletes no file.",
+    "What you correct in “Read” is written to this file too. You can also save the text as Word, PDF or subtitles.",
+    "A file you changed outside the app is never overwritten, and removing something from the list deletes no file. “Search” finds older texts.",
   ],
   compared: "Compared",
   where: [

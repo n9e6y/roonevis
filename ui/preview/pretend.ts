@@ -204,6 +204,18 @@ interface Window { folder?: string; real?: { name: string; seconds: number; mark
       onlyHere(`no file was made (${name})`);
       return { name };
     },
+    search: async (query, id) => { // the real rules are in search.py
+      const plain = (t: string) => t.replace(/[^\p{L}\p{N}\u200c]/gu, ""), looked = query.split(/\s+/).map(plain).filter(Boolean);
+      if (looked.join("").length < 2) return { found: null, busy: 0, aside: 0 };
+      const found = now.files.filter((f) => f.state === "done" && (id === null || f.id === id)).map((f): Found => {
+        const said = transcript(f.id).paragraphs.flatMap((p) => p.runs).flatMap((r) => r.text.split(" ").filter(Boolean).map((t, i): [string, number] => [t, r.times[i]]));
+        const some = (from: number, to: number) => said.slice(Math.max(0, from), to).map(([t]) => t).join(" "), n = looked.length;
+        const hits = said.flatMap(([, at], i): Hit[] => looked.every((q, k) => said[i + k] && plain(said[i + k][0]).startsWith(q))
+          ? [{ at, until: said[i + n - 1][1], before: some(i - 8, i), words: some(i, i + n), after: some(i + n, i + n + 14) }] : []);
+        return { id: f.id, name: f.name, seconds: f.seconds, named: f.name.includes(query.trim()), count: hits.length, hits: id === null ? hits.slice(0, 5) : hits };
+      });
+      return { found: found.filter((f) => f.count || f.named).reverse(), busy: 0, aside: 0 };
+    },
     playable: async () => null,
     loudness: async (id) => Array.from({ length: 48 }, (_, i) => // invented, like the lesson
       Math.sin(i / 3 + id) + Math.sin(i / 7 + id * 2) < -0.9 ? 0.04 : 0.45 + 0.55 * Math.abs(Math.sin(i * 12.9 + id * 78.2))),

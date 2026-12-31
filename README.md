@@ -25,7 +25,7 @@ Roonevis is a free Windows app that turns long Persian recordings, such as class
 2. **Choose where they are written.** On this computer for free, or with an online service. You see an estimate of the time and the price first.
 3. **Read and correct.** Places the app was not sure about are blue. A click plays that moment, and you can correct the text right there. While you listen, the text follows the sound. You can skip 15 seconds or play at double speed, and the drawing beside the text shows where the recording is loud or silent.
 
-Each recording becomes a `.txt` file in `Documents\roonevis`, or in a folder you choose. You can also save it as Word or PDF. A PDF needs Edge or Chrome.
+Each recording becomes a `.txt` file in `Documents\roonevis`, or in a folder you choose. You can also save it as Word, PDF or subtitles (`.srt`). A PDF needs Edge or Chrome. **Search** finds a word in all your texts and opens the recording at that moment.
 
 ![A text with doubtful places marked in blue, and the word being spoken, next to the sound](.github/pictures/read.png)
 

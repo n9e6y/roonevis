@@ -8,7 +8,8 @@ let choice = null; // what she chose this time. Until then the place from the se
 const chosen = () => (state.online.ready ? choice ?? state.place : "local");
 let credit = null; // asked when she opens the settings, not every second
 let lastPlace = ""; // the lines of the last choice, so they can move to the new one
-let reading = null;
+let reading = null; // `found`: show this place first
+let readFrom = "list"; // where she opened the text
 let choosing = false; // the list of models may be open
 let drawn = ""; // what is on screen now, so that we redraw only when something changed
 // Do something, then show the new state at once instead of waiting for the next second.
@@ -287,19 +288,26 @@ let triedCopy = false;
 const SKIP = 15; // seconds
 const SPEEDS = [1, 2];
 let followTimer;
-async function read(id) {
+const JUST_IN = 0.02; // the player rounds times, and must not stand at the end of the word before
+let startAt; // the place she found. Not `wanted`, because that one plays.
+async function read(id, found, from = "list") {
     await saveEdits();
     const text = await api().transcript(id);
-    if (!text)
+    if (!text) {
+        if (from === "search")
+            notice(say().searchGone);
         return;
+    }
     if (!waiting(id))
         forgetTyped(id);
     if (text.behind)
         notice(say().editKept);
     steps = [];
-    reading = { ...text, spot: -1, editing: false };
+    reading = { ...text, spot: -1, editing: false, found };
+    readFrom = from;
     triedCopy = false;
     wanted = undefined;
+    startAt = found?.at;
     sound.src = text.sound ?? "";
     go("read");
 }
@@ -317,6 +325,8 @@ sound.addEventListener("error", async () => {
     sound.src = copy;
     if (at !== undefined)
         playFrom(at);
+    else if (startAt !== undefined)
+        sound.currentTime = startAt + JUST_IN;
 });
 function playFrom(seconds) {
     wanted = Math.max(0, seconds);
@@ -629,6 +639,21 @@ function readScreen() {
             wentTo = page.scrollTop;
         }
     }
+    // The place she found in the search: on the screen, coloured, and the sound stands there. It doesn't play by itself.
+    function showFound({ at, until }) {
+        const words = spoken.filter((s) => s.words?.isConnected && s.at >= Math.min(at, until) - 0.005 && s.at <= Math.max(at, until) + 0.005);
+        if (!words.length)
+            return;
+        const ranges = words.map((s) => { const range = document.createRange(); range.setStart(s.words, s.from); range.setEnd(s.words, s.to); return range; });
+        page.scrollTop += ranges[0].getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientHeight / 3;
+        wentTo = page.scrollTop;
+        if ("highlights" in CSS)
+            CSS.highlights.set("found", new Highlight(...ranges));
+        if (text.sound) {
+            sound.currentTime = at + JUST_IN;
+            showTime();
+        }
+    }
     page.addEventListener("scroll", () => { if (Math.abs(page.scrollTop - wentTo) > 2) {
         along = false;
         scrolled = performance.now();
@@ -900,6 +925,12 @@ function readScreen() {
     }
     if (text.spot >= 0)
         requestAnimationFrame(() => show(text.spot, false)); // after changing the language, or beginning to edit
+    if ("highlights" in CSS)
+        CSS.highlights.delete("found");
+    const found = text.found;
+    delete text.found; // once: after changing the language she stays where she is
+    if (found && !editing)
+        requestAnimationFrame(() => showFound(found));
     requestAnimationFrame(follow); // it may be playing already, for example after changing the language
     page.append(el("div", { class: "sheet", dir: "rtl" }, editing ? blocks() : groups.map((g) => g.box)), tools);
     const file = (work) => async () => { if (!(await work(text.id)))
@@ -907,6 +938,7 @@ function readScreen() {
     return [el("div", { class: "reading" }, el("section", {}, el("div", { class: "side head" }, el("div", { class: "title" }, el("h1", {}, el("bdi", {}, text.name)), !editing && el("div", { class: "versions", role: "group", "aria-label": w.versions }, ["local", "online"].map((place) => el("button", { type: "button", "aria-pressed": String(text.place === place), "data-key": `from-${place}`, onclick: () => otherText(place) }, place === "online" ? w.online : w.here)))), el("div", { class: "row" }, editing ? [link(w.editDone, finishEditing), undo]
             : [text.paragraphs.some((p) => p.of !== null) && link(w.edit, editAll), undo,
                 link(w.asWord, () => saveAs("docx")), link(w.asPdf, () => saveAs("pdf")),
+                text.paragraphs.some((p) => p.of !== null) && link(w.asSubtitles, () => saveAs("srt")),
                 link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))])), page), text.sound
             ? el("aside", { class: "player", "aria-label": w.play }, track, el("div", { class: "pace", dir: "ltr" }, skip(-SKIP), skip(SKIP), speeds), keys) // like every player, not mirrored
             : el("aside", { class: "player" }, el("p", {}, w.soundMoved)))];
@@ -973,6 +1005,73 @@ function aboutSection() {
     const { version, author, newest, update: found } = state, w = say(), leads = { role: "link" };
     const news = found && (found.part !== null ? w.updating(found.part) : found.failed ? w.updateFailed : w.newVersion(found.version));
     return el("section", { class: "side about", "aria-label": w.aboutTitle }, el("div", { class: "row" }, el("h2", {}, w.aboutTitle), el("span", { class: "soft" }, w.version(version)), newest && el("span", { class: "soft" }, w.newest), news && el("p", { class: "last", role: "status" }, news), found?.part === null && link(found.failed ? w.retry : w.update, update, "", { "data-key": "update" })), el("div", { class: "row" }, el("p", {}, w.madeBy, " ", el("bdi", {}, link(author, () => act(() => api().open_link("author")), "inline", leads))), link(w.project, () => act(() => api().open_link("project")), "inline", leads), el("p", { class: "soft" }, w.thanks)));
+}
+// Searching all texts. It stays as it was when she comes back from reading.
+const look = { query: "", asked: "", answer: null, turn: 0, all: new Set(), top: 0 }; // `all`: recordings with every place shown
+async function search() {
+    const turn = ++look.turn;
+    if (look.asked !== look.query.trim()) {
+        look.all.clear();
+        look.top = 0;
+    }
+    look.asked = look.query.trim();
+    if (!look.asked) {
+        look.answer = null;
+        return showSearch();
+    }
+    if (!look.answer) {
+        look.answer = "asking";
+        showSearch();
+    }
+    try {
+        await saveEdits(); // what she just corrected counts
+        const asked = look.asked, answer = await api().search(asked, null);
+        for (const id of look.all) {
+            const all = (await api().search(asked, id)).found?.[0];
+            if (all)
+                answer.found = answer.found.map((f) => (f.id === id ? all : f));
+        }
+        if (turn === look.turn)
+            look.answer = answer;
+    }
+    catch (error) {
+        console.error(error);
+        if (turn === look.turn)
+            look.answer = null;
+        notice(say().failedAction);
+    }
+    showSearch();
+}
+function showSearch() {
+    if (view !== "search")
+        return;
+    const box = $("query"), caret = document.activeElement === box ? box.selectionStart : null;
+    drawn = "";
+    draw();
+    document.querySelector(".search .page").scrollTop = look.top;
+    if (caret !== null)
+        $("query").setSelectionRange(caret, caret);
+}
+async function searchAll(id) {
+    const turn = look.turn, all = (await api().search(look.asked, id)).found?.[0], shown = look.answer;
+    if (!all || turn !== look.turn || !shown || shown === "asking")
+        return;
+    look.all.add(id);
+    shown.found = shown.found.map((f) => (f.id === id ? all : f));
+    showSearch();
+}
+function searchScreen() {
+    const w = say(), { answer, asked } = look, found = answer && answer !== "asking" ? answer.found : null;
+    const box = el("input", { type: "search", id: "query", value: look.query, "aria-label": w.searchFor, placeholder: w.searchFor, dir: look.query ? "auto" : document.documentElement.dir, autocomplete: "off", spellcheck: false, "data-key": "query",
+        oninput: () => { look.query = box.value; box.dir = box.value ? "auto" : document.documentElement.dir; }, onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing)
+            search(); } });
+    const words = (h) => el("p", { lang: "fa", dir: "rtl" }, h.before && `${h.before} `, el("mark", {}, h.words), h.after && ` ${h.after}`);
+    const said = !answer ? w.searchNote : answer === "asking" ? w.searching : !found ? w.searchShort : !found.length ? w.searchNothing(asked) : "";
+    return [
+        el("div", { class: "search" }, el("div", { class: "side" }, box), el("div", { class: "page", onscroll: (e) => { look.top = e.target.scrollTop; }, role: "region", "aria-label": w.search }, el("div", { class: "sheet" }, said && el("p", { role: "status" }, said), found && !found.length && answer.aside > 0 && el("p", { class: "soft" }, w.searchAside(answer.aside)), found?.map((f) => el("section", {}, el("div", { class: "row" }, el("h2", {}, el("bdi", {}, f.name)), el("span", { class: "soft" }, f.count ? w.places(f.count) : w.inName), link(w.read, () => act(() => read(f.id, undefined, "search")), "read last", { "aria-label": `${w.read}: ${f.name}`, "data-key": `read${f.id}` })), f.hits.map((h) => el("button", { type: "button", class: "part hit", "data-key": `hit${f.id}/${h.at}`, onclick: () => act(() => read(f.id, h, "search")) }, el("span", {}, clock(h.at)), words(h))), f.hits.length < f.count && link(w.searchAll(f.count), () => act(() => searchAll(f.id)), "inline", { "data-key": `all${f.id}` })))))),
+        bar([found?.length ? el("h2", { class: "sum" }, w.searchFound(found.reduce((n, f) => n + f.count, 0), found.length)) : null,
+            answer && answer !== "asking" && answer.busy > 0 && el("p", {}, w.searchBusy(answer.busy))], button(w.search, () => search(), "main", { "data-key": "go" }))
+    ];
 }
 // Settings
 function settingsScreen() {
@@ -1046,8 +1145,16 @@ function go(where) {
     }
     if (where === "settings" && state?.online.ready)
         askCredit();
+    const top = look.top; // drawing begins at the top
     drawn = "";
     draw();
+    if (where === "search") {
+        document.querySelector(".search .page").scrollTop = look.top = top;
+        const box = $("query");
+        box.focus({ preventScroll: true });
+        if (look.query)
+            search(); // she may have corrected something since
+    }
 }
 function speak(language) {
     lang = language;
@@ -1067,9 +1174,9 @@ function drawTop() {
     $("news").textContent = w.news;
     $("news").hidden = !state.update;
     $("news").onclick = () => { go("settings"); document.querySelector(".about")?.scrollIntoView(); };
-    const places = [["list", w.recordings], ["guide", w.guide], ["settings", w.settings]];
+    const places = [["list", w.recordings], ["search", w.search], ["guide", w.guide], ["settings", w.settings]];
     $("places").replaceChildren(...places.map(([where, text]) => el("button", { type: "button", "data-key": `go-${where}`,
-        "aria-current": view === where || (view === "read" && where === "list") ? "page" : null, onclick: () => go(where) }, text)));
+        "aria-current": view === where || (view === "read" && where === readFrom) ? "page" : null, onclick: () => go(where) }, text)));
     for (const node of document.querySelectorAll("[data-lang]"))
         node.setAttribute("aria-pressed", String(node.dataset.lang === lang));
 }
@@ -1077,7 +1184,7 @@ function draw() {
     if (!state)
         return;
     // The reading screen never changes by itself, and redrawing it would lose her place.
-    const key = view === "read" ? `read${reading.id}${lang}${reading.editing}${reading.place}` : JSON.stringify([view, choice, topic, lang, state]);
+    const key = view === "read" ? `read${reading.id}${lang}${reading.editing}${reading.place}` : view === "search" ? `search${lang}` : JSON.stringify([view, choice, topic, lang, state]);
     if (key === drawn)
         return;
     // Don't take a field away while she is typing in it.
@@ -1087,7 +1194,7 @@ function draw() {
     const focus = document.activeElement?.dataset?.key;
     const places = new Map([...document.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
     drawTop();
-    const screen = view === "read" ? readScreen() : view === "guide" ? guideScreen() : view === "settings" ? settingsScreen() : listScreen();
+    const screen = view === "read" ? readScreen() : view === "search" ? searchScreen() : view === "guide" ? guideScreen() : view === "settings" ? settingsScreen() : listScreen();
     $("main").replaceChildren(...flat(screen));
     if (focus)
         [...document.querySelectorAll("[data-key]")].find((n) => n.dataset.key === focus)?.focus({ preventScroll: true });

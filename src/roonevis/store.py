@@ -320,6 +320,15 @@ class Store:
     def written(self) -> frozenset[int]:
         return frozenset(row["file"] for row in self.db.execute("SELECT file FROM results").fetchall())
 
+    def finished(self, id: int | None = None) -> list[sqlite3.Row]:
+        """Every text she has, or this one, the newest first, also after she cleared the list. When a text changes, its row does."""
+        return self.db.execute("SELECT id, name, duration, text_digest, place, texts FROM files JOIN results ON results.file=id "
+                               "LEFT JOIN edits ON edits.file=id WHERE state='done' AND (? IS NULL OR id=?) ORDER BY id DESC", (id, id)).fetchall()
+
+    def set_aside(self) -> int:
+        """How many finished recordings have a second text that she isn't using."""
+        return self.db.execute("SELECT COUNT(DISTINCT file) FROM versions JOIN files ON files.id=file WHERE state='done'").fetchone()[0]
+
     def write_again(self, id: int, engine: str) -> bool:
         """In line for the other place. The text she has stays in use until the new one is there."""
         with self.db.together():

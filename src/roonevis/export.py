@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 
 from . import system
 
-KINDS = ("docx", "pdf")
+KINDS = ("docx", "pdf", "srt")  # srt is made by subtitles.py, because it needs the times
 FONTS = Path(__file__).parent / "panel" / "web"
 PDF_WAIT = 90  # seconds. An old laptop needs a few to start the browser.
 

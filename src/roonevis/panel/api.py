@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import AUTHOR, AUTHOR_LINK, PROJECT_LINK, __version__, audio, editing, engines, export, output, system, tuning, updates
+from .. import AUTHOR, AUTHOR_LINK, PROJECT_LINK, __version__, audio, editing, engines, export, output, search, subtitles, system, tuning, updates
 from ..audio import AudioError
 from ..engines import EngineError, models
 from ..model import Mark, Word, from_rows
@@ -29,6 +29,7 @@ SOUNDS = {".mp3", ".m4a", ".wav", ".ogg", ".opus", ".flac", ".aac", ".wma", ".am
           ".webm", ".avi", ".m4b", ".aif", ".aiff"}
 ONLINE_SPEED = 30.0  # times real time, until we have measured one
 LINKS = {"author": AUTHOR_LINK, "project": PROJECT_LINK, "releases": f"{PROJECT_LINK}/releases/latest"}
+FIRST = 5  # places shown of each recording, until she asks for all of them
 LOOK_AGAIN, LOOK_AGAIN_OFFLINE = 24 * 3600, 10 * 60  # seconds
 
 
@@ -67,6 +68,7 @@ class Api:
         self._writing = threading.RLock()  # one change to her files at a time: every click has its own thread
         self._drawing = threading.Lock()  # one recording at a time is measured for its drawing
         self._typing = False
+        self._folded: dict[int, tuple[tuple, str]] = {}  # her texts as they are searched
         self._follow()
         self._download: float | None = None
         self._download_failed = False
@@ -284,6 +286,52 @@ class Api:
                 "text_exists": Path(file["text_path"]).exists(), "loud": self._store.shape(id),
                 "place": self._store.place(id), "others": self._store.others(id)}
 
+    def search(self, query: str, id: int | None = None) -> dict:
+        """Where her texts say this, also those she cleared from the list. Only on this computer.
+
+        `found` is None if there is too little to look for. Of each recording the first places, and how many there are.
+        With `id`: every place in that recording. Not searched: `busy`, whose second text isn't finished, so that they can't
+        be opened now, and the other text of `aside`.
+        """
+        looked = search.pattern(query)
+        busy = len(self._store.written()) - len(texts := self._store.finished())
+        if looked is None:
+            return {"found": None, "busy": busy, "aside": 0}
+        found = []
+        for text in texts:
+            if id not in (None, text["id"]):
+                continue
+            words, stamp = None, (text["text_digest"], text["place"], text["texts"])
+            known, folded = self._folded.get(text["id"], (None, ""))
+            if known != stamp:
+                words = self._said(text["id"])
+                folded = search.fold([w for w, _ in words])
+                if [tuple(t) for t in self._store.finished(text["id"])] == [tuple(text)]:  # she changed nothing meanwhile
+                    self._folded[text["id"]] = stamp, folded
+            hits = search.find(looked, folded)
+            named = bool(looked.search(search.fold(text["name"].split())))
+            if not hits and not named:
+                continue
+            words = words or (self._said(text["id"]) if hits else [])
+            shown = []
+            for hit in hits if id is not None else hits[:FIRST]:
+                if hit.last < len(words):  # else she changed the text this very moment
+                    before, itself, after = search.around([w for w, _ in words[: hit.last + 1 + search.AFTER]], hit)
+                    shown.append({"at": words[hit.first][1], "until": words[hit.last][1], "before": before, "words": itself, "after": after})
+            found.append({"id": text["id"], "name": text["name"], "seconds": text["duration"], "named": named,
+                          "count": len(hits), "hits": shown})
+        return {"found": found, "busy": busy, "aside": self._store.set_aside()}
+
+    def _said(self, id: int) -> list[tuple[str, float]]:
+        """The words of her text one by one, with the same times as on the page."""
+        edited = self._edited(id) if self._store.edits(id) else None
+        words = [w for p in edited[0] for w in p.words] if edited else (self._store.result(id) or ([],))[0]
+        said = []
+        for word in words:
+            texts = word.text.split()
+            said += [(t, round(word.start + i * (word.end - word.start) / len(texts), 2)) for i, t in enumerate(texts)]
+        return said
+
     def _late(self, id: int, place: str | None) -> bool:
         """She did this in the text from `place`, and it is no longer the one in use. It must not land in the other."""
         return place is not None and self._store.file(id)["state"] == "done" and self._store.place(id) != place
@@ -355,12 +403,13 @@ class Api:
         self._typing = bool(on)
 
     def export(self, id: int, kind: str) -> dict:
-        """A Word or PDF copy beside the text file. Never over a copy that she changed herself."""
+        """A Word, PDF or subtitle copy beside the text file. Never over a copy that she changed herself."""
         if kind not in export.KINDS:
             raise ValueError(kind)
         file = self._store.file(id)
         try:
-            data = export.make(kind, file["name"], output.lines([p.words for p in self._edited(id)[0]]))
+            parts = [p.words for p in self._edited(id)[0]]
+            data = subtitles.srt(parts) if kind == "srt" else export.make(kind, file["name"], output.lines(parts))
             with self._writing:
                 path, digest = output.write(data, Path(file["text_path"]).parent, file["name"],
                                             self._store.exported(id, kind), f".{kind}")

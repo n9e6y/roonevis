@@ -2,7 +2,7 @@
 
 const CROWD = 7; // more recordings than this don't fit in the window: then the list scrolls
 
-type View = "list" | "read" | "guide" | "settings";
+type View = "list" | "read" | "search" | "guide" | "settings";
 
 const api = (): PanelApi => window.pywebview!.api;
 
@@ -12,7 +12,8 @@ let choice: Engine | null = null; // what she chose this time. Until then the pl
 const chosen = (): Engine => (state!.online.ready ? choice ?? state!.place : "local");
 let credit: Credit | "asking" | null = null; // asked when she opens the settings, not every second
 let lastPlace = ""; // the lines of the last choice, so they can move to the new one
-let reading: (Transcript & { spot: number; editing: boolean }) | null = null;
+let reading: (Transcript & { spot: number; editing: boolean; found?: Hit }) | null = null; // `found`: show this place first
+let readFrom: "list" | "search" = "list"; // where she opened the text
 let choosing = false; // the list of models may be open
 let drawn = ""; // what is on screen now, so that we redraw only when something changed
 
@@ -344,16 +345,21 @@ const SKIP = 15; // seconds
 const SPEEDS = [1, 2];
 let followTimer: number | undefined;
 
-async function read(id: number): Promise<void> {
+const JUST_IN = 0.02; // the player rounds times, and must not stand at the end of the word before
+let startAt: number | undefined; // the place she found. Not `wanted`, because that one plays.
+
+async function read(id: number, found?: Hit, from: "list" | "search" = "list"): Promise<void> {
   await saveEdits();
   const text = await api().transcript(id);
-  if (!text) return;
+  if (!text) { if (from === "search") notice(say().searchGone); return; }
   if (!waiting(id)) forgetTyped(id);
   if (text.behind) notice(say().editKept);
   steps = [];
-  reading = { ...text, spot: -1, editing: false };
+  reading = { ...text, spot: -1, editing: false, found };
+  readFrom = from;
   triedCopy = false;
   wanted = undefined;
+  startAt = found?.at;
   sound.src = text.sound ?? "";
   go("read");
 }
@@ -369,6 +375,7 @@ sound.addEventListener("error", async () => {
   if (!copy || reading?.id !== id) return; // she may have opened another text meanwhile
   sound.src = copy;
   if (at !== undefined) playFrom(at);
+  else if (startAt !== undefined) sound.currentTime = startAt + JUST_IN;
 });
 
 function playFrom(seconds: number): void {
@@ -654,6 +661,16 @@ function readScreen(): Child[] {
       wentTo = page.scrollTop;
     }
   }
+  // The place she found in the search: on the screen, coloured, and the sound stands there. It doesn't play by itself.
+  function showFound({ at, until }: Hit): void {
+    const words = spoken.filter((s) => s.words?.isConnected && s.at >= Math.min(at, until) - 0.005 && s.at <= Math.max(at, until) + 0.005);
+    if (!words.length) return;
+    const ranges = words.map((s) => { const range = document.createRange(); range.setStart(s.words!, s.from); range.setEnd(s.words!, s.to); return range; });
+    page.scrollTop += ranges[0].getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientHeight / 3;
+    wentTo = page.scrollTop;
+    if ("highlights" in CSS) CSS.highlights.set("found", new Highlight(...ranges));
+    if (text.sound) { sound.currentTime = at + JUST_IN; showTime(); }
+  }
   page.addEventListener("scroll", () => { if (Math.abs(page.scrollTop - wentTo) > 2) { along = false; scrolled = performance.now(); } });
   const saidIn = (r: Run, words: Text): Said[] => !r.text ? [{ at: r.at!, words, from: 0, to: words.length }]
     : [...words.data.matchAll(/\S+/g)].slice(0, r.times.length).map((m, i) => ({ at: r.times[i], words, from: m.index, to: m.index + m[0].length }));
@@ -892,6 +909,10 @@ function readScreen(): Child[] {
     requestAnimationFrame(() => boxes.forEach(grow)); // their height is known only on the page
   }
   if (text.spot >= 0) requestAnimationFrame(() => show(text.spot, false)); // after changing the language, or beginning to edit
+  if ("highlights" in CSS) CSS.highlights.delete("found");
+  const found = text.found;
+  delete text.found; // once: after changing the language she stays where she is
+  if (found && !editing) requestAnimationFrame(() => showFound(found));
   requestAnimationFrame(follow); // it may be playing already, for example after changing the language
   page.append(el("div", { class: "sheet", dir: "rtl" }, editing ? blocks() : groups.map((g) => g.box)), tools);
   const file = (work: (id: number) => Promise<boolean>) => async () => { if (!(await work(text.id))) notice(w.textGone); };
@@ -905,6 +926,7 @@ function readScreen(): Child[] {
         el("div", { class: "row" }, editing ? [link(w.editDone, finishEditing), undo]
           : [text.paragraphs.some((p) => p.of !== null) && link(w.edit, editAll), undo,
               link(w.asWord, () => saveAs("docx")), link(w.asPdf, () => saveAs("pdf")),
+              text.paragraphs.some((p) => p.of !== null) && link(w.asSubtitles, () => saveAs("srt")),
               link(w.openText, file((id) => api().open_text(id))), link(w.showInFolder, file((id) => api().show_text(id)))])),
       page),
     text.sound
@@ -970,6 +992,67 @@ function aboutSection(): Child {
       el("p", {}, w.madeBy, " ", el("bdi", {}, link(author, () => act(() => api().open_link("author")), "inline", leads))),
       link(w.project, () => act(() => api().open_link("project")), "inline", leads),
       el("p", { class: "soft" }, w.thanks)));
+}
+
+// Searching all texts. It stays as it was when she comes back from reading.
+const look = { query: "", asked: "", answer: null as Answer | "asking" | null, turn: 0, all: new Set<number>(), top: 0 }; // `all`: recordings with every place shown
+async function search(): Promise<void> {
+  const turn = ++look.turn;
+  if (look.asked !== look.query.trim()) { look.all.clear(); look.top = 0; }
+  look.asked = look.query.trim();
+  if (!look.asked) { look.answer = null; return showSearch(); }
+  if (!look.answer) { look.answer = "asking"; showSearch(); }
+  try {
+    await saveEdits(); // what she just corrected counts
+    const asked = look.asked, answer = await api().search(asked, null);
+    for (const id of look.all) {
+      const all = (await api().search(asked, id)).found?.[0];
+      if (all) answer.found = answer.found!.map((f) => (f.id === id ? all : f));
+    }
+    if (turn === look.turn) look.answer = answer;
+  } catch (error) {
+    console.error(error);
+    if (turn === look.turn) look.answer = null;
+    notice(say().failedAction);
+  }
+  showSearch();
+}
+function showSearch(): void {
+  if (view !== "search") return;
+  const box = $<HTMLInputElement>("query"), caret = document.activeElement === box ? box.selectionStart : null;
+  drawn = "";
+  draw();
+  document.querySelector(".search .page")!.scrollTop = look.top;
+  if (caret !== null) $<HTMLInputElement>("query").setSelectionRange(caret, caret);
+}
+async function searchAll(id: number): Promise<void> {
+  const turn = look.turn, all = (await api().search(look.asked, id)).found?.[0], shown = look.answer;
+  if (!all || turn !== look.turn || !shown || shown === "asking") return;
+  look.all.add(id);
+  shown.found = shown.found!.map((f) => (f.id === id ? all : f));
+  showSearch();
+}
+
+function searchScreen(): Child[] {
+  const w = say(), { answer, asked } = look, found = answer && answer !== "asking" ? answer.found : null;
+  const box = el("input", { type: "search", id: "query", value: look.query, "aria-label": w.searchFor, placeholder: w.searchFor, dir: look.query ? "auto" : document.documentElement.dir, autocomplete: "off", spellcheck: false, "data-key": "query",
+    oninput: () => { look.query = box.value; box.dir = box.value ? "auto" : document.documentElement.dir; }, onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.isComposing) search(); } });
+  const words = (h: Hit) => el("p", { lang: "fa", dir: "rtl" }, h.before && `${h.before} `, el("mark", {}, h.words), h.after && ` ${h.after}`);
+  const said = !answer ? w.searchNote : answer === "asking" ? w.searching : !found ? w.searchShort : !found.length ? w.searchNothing(asked) : "";
+  return [
+    el("div", { class: "search" },
+      el("div", { class: "side" }, box),
+      el("div", { class: "page", onscroll: (e: Event) => { look.top = (e.target as HTMLElement).scrollTop; }, role: "region", "aria-label": w.search },
+        el("div", { class: "sheet" }, said && el("p", { role: "status" }, said),
+          found && !found.length && (answer as Answer).aside > 0 && el("p", { class: "soft" }, w.searchAside((answer as Answer).aside)),
+          found?.map((f) => el("section", {},
+            el("div", { class: "row" }, el("h2", {}, el("bdi", {}, f.name)), el("span", { class: "soft" }, f.count ? w.places(f.count) : w.inName),
+              link(w.read, () => act(() => read(f.id, undefined, "search")), "read last", { "aria-label": `${w.read}: ${f.name}`, "data-key": `read${f.id}` })),
+            f.hits.map((h) => el("button", { type: "button", class: "part hit", "data-key": `hit${f.id}/${h.at}`, onclick: () => act(() => read(f.id, h, "search")) }, el("span", {}, clock(h.at)), words(h))),
+            f.hits.length < f.count && link(w.searchAll(f.count), () => act(() => searchAll(f.id)), "inline", { "data-key": `all${f.id}` })))))),
+    bar([found?.length ? el("h2", { class: "sum" }, w.searchFound(found.reduce((n, f) => n + f.count, 0), found.length)) : null,
+      answer && answer !== "asking" && answer.busy > 0 && el("p", {}, w.searchBusy(answer.busy))],
+      button(w.search, () => search(), "main", { "data-key": "go" }))];
 }
 
 // Settings
@@ -1044,8 +1127,15 @@ function go(where: View): void {
   choosing = false;
   if (where !== "read") { sound.pause(); saveEdits(); reading = null; }
   if (where === "settings" && state?.online.ready) askCredit();
+  const top = look.top; // drawing begins at the top
   drawn = "";
   draw();
+  if (where === "search") {
+    document.querySelector(".search .page")!.scrollTop = look.top = top;
+    const box = $<HTMLInputElement>("query");
+    box.focus({ preventScroll: true });
+    if (look.query) search(); // she may have corrected something since
+  }
 }
 
 function speak(language: Lang): void {
@@ -1067,16 +1157,16 @@ function drawTop(): void {
   $("news").textContent = w.news;
   $("news").hidden = !state!.update;
   $("news").onclick = () => { go("settings"); document.querySelector(".about")?.scrollIntoView(); };
-  const places: [View, string][] = [["list", w.recordings], ["guide", w.guide], ["settings", w.settings]];
+  const places: [View, string][] = [["list", w.recordings], ["search", w.search], ["guide", w.guide], ["settings", w.settings]];
   $("places").replaceChildren(...places.map(([where, text]) => el("button", { type: "button", "data-key": `go-${where}`,
-    "aria-current": view === where || (view === "read" && where === "list") ? "page" : null, onclick: () => go(where) }, text)));
+    "aria-current": view === where || (view === "read" && where === readFrom) ? "page" : null, onclick: () => go(where) }, text)));
   for (const node of document.querySelectorAll<HTMLElement>("[data-lang]")) node.setAttribute("aria-pressed", String(node.dataset.lang === lang));
 }
 
 function draw(): void {
   if (!state) return;
   // The reading screen never changes by itself, and redrawing it would lose her place.
-  const key = view === "read" ? `read${reading!.id}${lang}${reading!.editing}${reading!.place}` : JSON.stringify([view, choice, topic, lang, state]);
+  const key = view === "read" ? `read${reading!.id}${lang}${reading!.editing}${reading!.place}` : view === "search" ? `search${lang}` : JSON.stringify([view, choice, topic, lang, state]);
   if (key === drawn) return;
   // Don't take a field away while she is typing in it.
   if (view === "settings" && drawn && (choosing || document.activeElement?.matches("#key"))) return;
@@ -1084,7 +1174,7 @@ function draw(): void {
   const focus = (document.activeElement as HTMLElement | null)?.dataset?.key;
   const places = new Map([...document.querySelectorAll<HTMLElement>("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
   drawTop();
-  const screen = view === "read" ? readScreen() : view === "guide" ? guideScreen() : view === "settings" ? settingsScreen() : listScreen();
+  const screen = view === "read" ? readScreen() : view === "search" ? searchScreen() : view === "guide" ? guideScreen() : view === "settings" ? settingsScreen() : listScreen();
   $("main").replaceChildren(...flat(screen));
   if (focus) [...document.querySelectorAll<HTMLElement>("[data-key]")].find((n) => n.dataset.key === focus)?.focus({ preventScroll: true });
   for (const n of document.querySelectorAll<HTMLElement>("[data-scroll]")) n.scrollTop = places.get(n.dataset.scroll) ?? 0;

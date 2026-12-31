@@ -60,7 +60,10 @@ interface Transcript {
 interface Credit { left: number | null; used: number | null; problem: Trouble | "not_told" | null } // dollars
 interface Kept { text: Transcript; other: string | null }
 interface Exported { name?: string; error?: "no_browser" | "not_written" }
-type FileKind = "docx" | "pdf";
+type FileKind = "docx" | "pdf" | "srt";
+interface Hit { at: number; until: number; before: string; words: string; after: string } // when its first and its last word are said
+interface Found { id: number; name: string; seconds: number; named: boolean; count: number; hits: Hit[] } // `named`: the name says it too. `hits`: the first ones
+interface Answer { found: Found[] | null; busy: number; aside: number } // null: too little to look for. Not searched: `busy`, whose second text isn't finished, and the other text of `aside`
 interface Added { added: number; known: number; skipped: { name: string; why: Failure }[] }
 
 interface PanelApi {
@@ -83,6 +86,7 @@ interface PanelApi {
   typing(on: boolean): Promise<void>;
   restore(id: number, place: Engine): Promise<Kept | null>;
   export(id: number, kind: FileKind): Promise<Exported>;
+  search(query: string, id: number | null): Promise<Answer>; // with an id: every place in that recording
   playable(id: number): Promise<string | null>;
   loudness(id: number): Promise<number[] | null>; // measured now, once
   open_text(id: number): Promise<boolean>;
